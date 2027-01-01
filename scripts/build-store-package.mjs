@@ -122,12 +122,12 @@ await build({
   projectDir: ROOT,
   targets: Platform.WINDOWS.createTarget('appx', ...ARCHITECTURES.map((name) => Arch[name])),
   publish: 'never',
+  // electron-builder adds this to the "build" field of package.json. Repeating a
+  // list from there, such as the protocols, would put its items in twice.
   config: {
-    ...packageJson.build,
-    directories: { ...packageJson.build.directories, output: OUTPUT },
+    directories: { output: OUTPUT },
     extraMetadata: { version },
     appx: {
-      ...packageJson.build.appx,
       identityName: identity.name,
       publisher: identity.publisher,
       publisherDisplayName: identity.publisherDisplayName,

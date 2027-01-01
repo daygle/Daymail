@@ -5890,17 +5890,20 @@ async function testStartupAndShortcut(call) {
     startup.createDesktopShortcut({ app, shell, platform: 'linux' }),
     { supported: false, created: false, exists: false, path: '' },
   );
-  assert.deepEqual(await call('settings:desktop-shortcut-status'), {
-    supported: false,
-    exists: false,
-    path: '',
-  });
-  assert.deepEqual(await call('settings:create-desktop-shortcut'), {
-    supported: false,
-    created: false,
-    exists: false,
-    path: '',
-  });
+  const shortcutStatus = await call('settings:desktop-shortcut-status');
+  if (process.platform === 'win32') {
+    // Creating one here would change the real Desktop.
+    assert.equal(shortcutStatus.supported, true);
+    assert.match(shortcutStatus.path, /\\Daymail\.lnk$/);
+  } else {
+    assert.deepEqual(shortcutStatus, { supported: false, exists: false, path: '' });
+    assert.deepEqual(await call('settings:create-desktop-shortcut'), {
+      supported: false,
+      created: false,
+      exists: false,
+      path: '',
+    });
+  }
   console.log('STARTUP_AND_SHORTCUT ok');
 }
 
