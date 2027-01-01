@@ -287,6 +287,8 @@ export type DateFormat =
 export type TimeFormat = '12h' | '12h-pad' | '24h' | '24h-nopad';
 export type MailCheckInterval = 0 | 15 | 30 | 60 | 300 | 900 | 1800 | 3600;
 export type MailDownloadRange = '1m' | '2m' | '3m' | '6m' | 'all';
+/** Size limit for all attachments of one message together, in MB. */
+export type MaxAttachmentMb = 5 | 10 | 20 | 25 | 50 | 100;
 export type MailListPreviewLines = 0 | 1 | 2 | 3;
 export type MailViewButtonId =
   | 'reply'
@@ -321,6 +323,7 @@ export interface AppSettings {
   instantMail: boolean;
   mailListPreviewLines: MailListPreviewLines;
   mailDownloadRange: MailDownloadRange;
+  maxAttachmentMb: MaxAttachmentMb;
   dateFormat: DateFormat;
   timeFormat: TimeFormat;
   replyInNewWindow: boolean;

@@ -49,7 +49,11 @@ import {
   MAIL_DOWNLOAD_RANGE_CHOICES,
   isMailCheckInterval,
 } from '../data/sync';
-import { MAIL_LIST_PREVIEW_CHOICES, isMailListPreviewLines } from '../data/options';
+import {
+  MAIL_LIST_PREVIEW_CHOICES,
+  MAX_ATTACHMENT_MB_CHOICES,
+  isMailListPreviewLines,
+} from '../data/options';
 import {
   DATE_FORMAT_CHOICES,
   DEFAULT_DATE_FORMAT,
@@ -534,6 +538,14 @@ export function SettingsModal({
     setSettings((previous) =>
       previous ? { ...previous, mailDownloadRange: range.value as MailDownloadRange } : previous,
     );
+  };
+
+  const selectMaxAttachmentMb = (value: number) => {
+    if (busy) return;
+    const limit = MAX_ATTACHMENT_MB_CHOICES.find((choice) => choice === value);
+    if (!limit) return;
+    setError(null);
+    setSettings((previous) => (previous ? { ...previous, maxAttachmentMb: limit } : previous));
   };
 
   const toggleMailButton = (id: MailViewButtonId) => {
@@ -2106,6 +2118,28 @@ export function SettingsModal({
                   Composing
                 </div>
                 <div className="settings-options">
+                  <div className="settings-option settings-interval-option">
+                    <span>
+                      <strong>Maximum Attachment Size</strong>
+                      <small>
+                        The limit for all files in one message together. Your mail server and the
+                        server of the recipient have their own limits, often 20 to 25 MB.
+                      </small>
+                    </span>
+                    <select
+                      className="settings-select"
+                      aria-label="Maximum Attachment Size"
+                      value={settings.maxAttachmentMb}
+                      onChange={(event) => selectMaxAttachmentMb(Number(event.target.value))}
+                      disabled={busy}
+                    >
+                      {MAX_ATTACHMENT_MB_CHOICES.map((choice) => (
+                        <option key={choice} value={choice}>
+                          {`${choice} MB`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <label className="settings-option">
                     <input
                       type="checkbox"

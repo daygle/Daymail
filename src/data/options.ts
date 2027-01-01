@@ -1,4 +1,4 @@
-import type { MailListPreviewLines } from '../types';
+import type { MailListPreviewLines, MaxAttachmentMb } from '../types';
 
 export const CALENDAR_COLOR_CHOICES = [
   '#4F7DF3',
@@ -26,3 +26,7 @@ export const DEFAULT_MAIL_LIST_PREVIEW_LINES: MailListPreviewLines = 2;
 export function isMailListPreviewLines(value: unknown): value is MailListPreviewLines {
   return MAIL_LIST_PREVIEW_CHOICES.some((choice) => choice.value === value);
 }
+
+export const MAX_ATTACHMENT_MB_CHOICES: MaxAttachmentMb[] = [5, 10, 20, 25, 50, 100];
+
+export const DEFAULT_MAX_ATTACHMENT_MB: MaxAttachmentMb = 20;

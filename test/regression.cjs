@@ -1768,6 +1768,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
       instantMail: true,
       mailListPreviewLines: 2,
       mailDownloadRange: '1m',
+      maxAttachmentMb: 20,
       dateFormat: 'mdy-abbr',
       timeFormat: '12h',
       replyInNewWindow: false,
@@ -1788,6 +1789,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: true,
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
+    maxAttachmentMb: 50,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
@@ -1807,6 +1809,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: true,
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
+    maxAttachmentMb: 50,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
@@ -1836,6 +1839,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: 'yes',
     mailListPreviewLines: 9,
     mailDownloadRange: '12m',
+    maxAttachmentMb: 7,
     dateFormat: 'neon-date',
     timeFormat: '25h',
     replyInNewWindow: 'yes',
@@ -1850,6 +1854,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     'an unknown accent colour must fall back to Blue',
   );
   assert.equal(invalidSettings.mailCheckInterval, 60, 'an unknown check interval must fall back');
+  assert.equal(invalidSettings.maxAttachmentMb, 20, 'an unknown attachment limit must fall back');
   assert.equal(invalidSettings.instantMail, true, 'a non-boolean Instant Mail value must fall back');
   assert.equal(
     invalidSettings.replyInNewWindow,
