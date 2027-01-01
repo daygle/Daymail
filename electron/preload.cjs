@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('daymail', {
         if (mailtoListener === callback) mailtoListener = null;
       };
     },
+    isDefault: () => invoke('mailto:is-default'),
     setDefault: () => invoke('mailto:set-default'),
   },
   account: {

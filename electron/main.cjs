@@ -37,8 +37,14 @@ const composeWindows = new Map();
 let trayImages = null;
 let overlayImages = null;
 let trayUnreadCount = -1;
+// Mail has arrived since the main window was last in front.
+let hasNewMail = false;
 
 const APP_ID = 'studio.daymail.app';
+const BUILD_DIR = path.join(__dirname, '..', 'build');
+// An .ico file holds a sharp image for every screen scale, but only Windows reads it.
+const ICON_TYPE = process.platform === 'win32' ? 'ico' : 'png';
+const APP_ICON = path.join(BUILD_DIR, `icon.${ICON_TYPE}`);
 const isSafeExternal = (url) => /^(https?:|mailto:)/i.test(url || '');
 const COMPOSE_IPC_CHANNELS = new Set([
   'mail:send',
@@ -162,17 +168,14 @@ function showMainWindow() {
 
 function loadTrayImages() {
   if (trayImages) return trayImages;
-  const size = process.platform === 'win32' ? 16 : 22;
-  const load = (fileName) => {
-    const image = nativeImage.createFromPath(path.join(__dirname, '..', 'build', fileName));
-    if (image.isEmpty()) return image;
-    return image.resize({ width: size, height: size });
+  const load = (name) => {
+    const image = nativeImage.createFromPath(path.join(BUILD_DIR, `${name}.${ICON_TYPE}`));
+    return ICON_TYPE === 'ico' || image.isEmpty() ? image : image.resize({ width: 22, height: 22 });
   };
-  const normal = load('icon.png');
-  const newMail = load('tray-newmail.png');
   trayImages = {
-    normal,
-    newMail: newMail.isEmpty() ? normal : newMail,
+    normal: load('icon'),
+    unread: load('tray-unread'),
+    newMail: load('tray-newmail'),
   };
   return trayImages;
 }
@@ -181,9 +184,7 @@ function loadOverlayImages() {
   if (overlayImages) return overlayImages;
   const loaded = {};
   for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '9plus']) {
-    const image = nativeImage.createFromPath(
-      path.join(__dirname, '..', 'build', `overlay-${key}.png`),
-    );
+    const image = nativeImage.createFromPath(path.join(BUILD_DIR, `overlay-${key}.png`));
     if (!image.isEmpty()) loaded[`overlay-${key}`] = image;
   }
   overlayImages = loaded;
@@ -225,17 +226,28 @@ async function updateTrayStatus(options = {}) {
   if (seq !== trayUpdateSeq) return trayUnreadCount;
   if (!force && count === trayUnreadCount) return count;
   trayUnreadCount = count;
+  if (count === 0) hasNewMail = false;
   trayStatus.applyTrayStatus({
     count,
+    newMail: hasNewMail,
     tray,
     win: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
     dock: process.platform === 'darwin' && app.dock ? app.dock : null,
     platform: process.platform,
     images: loadTrayImages(),
+    windowIcons: { normal: APP_ICON, newMail: path.join(BUILD_DIR, 'icon-newmail.ico') },
     overlayImages: process.platform === 'win32' ? loadOverlayImages() : {},
     contextMenu: tray ? buildTrayContextMenu(count) : null,
   });
   return count;
+}
+
+/** Change the icons when mail arrives, and change them back once the user looks. */
+function setNewMail(value) {
+  if (value && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) return;
+  if (hasNewMail === value) return;
+  hasNewMail = value;
+  void updateTrayStatus({ force: true });
 }
 
 function createTray() {
@@ -288,7 +300,7 @@ function createWindow() {
     show: false,
     backgroundColor: '#f3f1ec',
     title: 'Daymail',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -309,10 +321,12 @@ function createWindow() {
     event.preventDefault();
   });
   win.once('ready-to-show', showWindow);
-  win.webContents.once('did-finish-load', () => {
+  win.webContents.once('did-finish-load', showWindow);
+  // Also after a reload. Email links wait until the page can take them.
+  win.webContents.on('did-finish-load', () => {
+    if (mainWindow !== win) return;
     rendererReady = true;
     void updateTrayStatus({ force: true });
-    showWindow();
     flushMailtoQueue();
   });
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
@@ -325,6 +339,11 @@ function createWindow() {
     showWindow();
   });
 
+  win.on('focus', () => setNewMail(false));
+  // Windows makes a new taskbar button for a window that was hidden, without the badge.
+  win.on('show', () => {
+    void updateTrayStatus({ force: true });
+  });
   win.on('maximize', () => {
     win.webContents.send('window:maximized', true);
   });
@@ -369,7 +388,7 @@ function createComposeWindow(payload) {
     show: false,
     backgroundColor: '#f3f1ec',
     title: composeWindowTitle(compose),
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: APP_ICON,
     webPreferences: {
       preload: path.join(__dirname, 'compose-preload.cjs'),
       contextIsolation: true,
@@ -557,6 +576,7 @@ if (!gotLock) {
       createWindow();
       startBackgroundSync({
         onNotificationClick: showMainWindow,
+        onNewMail: () => setNewMail(true),
         onMailStateChange: () => {
           void updateTrayStatus();
         },

@@ -1028,97 +1028,178 @@
 }
 
 /* ---------- Settings modal ---------- */
+/* A fixed size, so the window does not jump between sections. */
 .settings-modal {
-  width: min(760px, 100%);
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / 192px minmax(0, 1fr);
+  width: min(880px, 100%);
+  height: min(660px, calc(100vh - 48px));
+  overflow: hidden;
 }
 
-.settings-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 3;
+.settings-nav {
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 22px 12px;
+  border-right: 1px solid var(--line-soft);
+  background: #faf8f4;
+}
+
+.settings-nav h2 {
+  margin: 0 10px 14px;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.settings-nav button {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 22px 10px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--line-soft);
-  background: #fff;
+  gap: 10px;
+  height: 38px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-soft);
+  cursor: pointer;
 }
 
-.settings-tab {
-  flex-shrink: 0;
+.settings-nav button:hover:not(:disabled) {
+  background: #f1eee7;
+}
+
+.settings-nav button.is-active {
+  background: var(--ember-soft);
+  color: var(--ember-600);
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 62px;
+  padding: 12px 18px 4px 24px;
+}
+
+.settings-head h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.settings-back {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 11px;
+  height: 32px;
+  margin-left: -8px;
+  padding: 0 10px 0 8px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-
-.settings-tab:hover:not(:disabled) {
-  background: #f4f2ed;
   color: var(--text-soft);
+  cursor: pointer;
 }
 
-.settings-tab.is-active {
-  background: var(--ember-soft);
-  color: var(--ember-600, #c2410c);
+.settings-back:hover:not(:disabled) {
+  background: #f4f2ed;
 }
 
-.settings-tab:disabled {
-  opacity: 0.55;
-  cursor: default;
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 8px 14px 20px 24px;
 }
 
-.settings-tab svg {
+.settings-body > * {
   flex-shrink: 0;
 }
 
-.settings-account-picker {
+.settings-footer {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.settings-footer-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-footer-row > :first-child {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.settings-footer-row > strong:first-child {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.settings-error {
+  margin: 0;
+}
+
+.settings-account-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: 12px;
-  background: #faf8f4;
 }
 
-.settings-account-picker label {
-  flex-shrink: 0;
-  font-size: 12px;
+.settings-account-head .settings-account-text strong {
+  font-size: 15px;
+}
+
+.settings-account-views {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.settings-account-views button {
+  height: 36px;
+  margin-bottom: -1px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
   font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.settings-account-views button:hover {
   color: var(--text-soft);
 }
 
-.settings-account-picker .settings-account-select {
-  flex: 1;
-  width: auto;
-  min-width: 0;
-  max-width: 380px;
-  height: 36px;
-}
-
-.settings-modal .modal-footer {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  border-top: 1px solid var(--line-soft);
-  padding-top: 12px;
-  padding-bottom: 16px;
-  background: #fff;
+.settings-account-views button.is-active {
+  border-bottom-color: var(--ember);
+  color: var(--ember-600);
 }
 
 .settings-options {
@@ -1219,34 +1300,20 @@
   background: var(--ember-soft);
 }
 
-.settings-option.settings-default-mail {
+.settings-option.settings-row {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
   cursor: default;
 }
 
-.settings-default-mail .btn {
+.settings-row .btn {
   flex-shrink: 0;
-}
-
-.settings-option.settings-accent-option {
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  cursor: default;
-}
-
-.settings-option.settings-interval-option {
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  cursor: default;
 }
 
 .settings-select {
   flex-shrink: 0;
-  max-width: 175px;
+  max-width: 245px;
   height: 34px;
   padding: 0 9px;
   border: 1px solid var(--line);
@@ -1270,17 +1337,6 @@
 .settings-select:disabled {
   opacity: 0.6;
   cursor: default;
-}
-
-.settings-select.settings-datetime-select {
-  width: 235px;
-  max-width: 235px;
-}
-
-.settings-datetime-preview {
-  margin: 0;
-  font-weight: 650;
-  color: var(--text-soft);
 }
 
 .instant-status {
@@ -1390,14 +1446,6 @@
 .instant-status-badge.is-off {
   background: #f1efea;
   color: #6b7280;
-}
-
-.settings-folder-note,
-.settings-account-note,
-.settings-sync-note,
-.settings-signature-note,
-.settings-rule-note {
-  margin: 0;
 }
 
 .rules-card {
@@ -1828,10 +1876,19 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 12px;
   border: 1px solid var(--line-soft);
   border-radius: 12px;
   background: #faf8f4;
+  font: inherit;
+  text-align: left;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.settings-account-row:hover:not(:disabled) {
+  border-color: rgba(var(--ember-rgb), 0.35);
+  background: #fff;
 }
 
 .settings-account-text {

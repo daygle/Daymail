@@ -147,6 +147,15 @@ function registryHasValue(entry) {
 }
 
 /**
+ * Windows offers apps for email links only if it knows the link type. A new
+ * Windows without any mail app does not. This names the type and no app for it.
+ */
+const MAILTO_TYPE_ENTRIES = [
+  { key: 'HKCU\\Software\\Classes\\mailto', name: '', data: 'URL:MailTo Protocol' },
+  { key: 'HKCU\\Software\\Classes\\mailto', name: 'URL Protocol', data: '' },
+];
+
+/**
  * Register Daymail as a mail app for the current Windows user. With
  * `onlyIfChanged`, skip the writes when this copy of the app is registered
  * already, because every value needs its own reg.exe process.
@@ -156,6 +165,9 @@ async function registerWindowsMailClient({
   onlyIfChanged = false,
 } = {}) {
   if (process.platform !== 'win32') return false;
+  if (!(await registryHasValue({ key: 'HKCR\\mailto', name: 'URL Protocol', data: '' }))) {
+    for (const entry of MAILTO_TYPE_ENTRIES) await addRegistryValue(entry);
+  }
   const entries = windowsMailRegistrationEntries(execPath);
   if (onlyIfChanged) {
     // The command holds the app path, and the last value proves the run finished.
@@ -169,15 +181,24 @@ async function registerWindowsMailClient({
   return true;
 }
 
-function windowsDefaultAppsUrl({ storeApp = false } = {}) {
-  // The direct link needs the registry entries, which the Store package does not have.
-  if (storeApp) return 'ms-settings:defaultapps';
-  const parts = String(os.release() || '').split('.');
-  const build = Number(parts[2]);
-  if (Number.isFinite(build) && build >= 22000) {
-    return 'ms-settings:defaultapps?registeredAppUser=Daymail';
-  }
-  return 'ms-settings:defaultapps';
+/** The id of the Store package, which its install folder name contains. */
+function storeAppId(execPath) {
+  const match = /\\WindowsApps\\([^\\_]+)_[^\\]*_([^\\_]+)\\/i.exec(execPath);
+  return match ? `${match[1]}_${match[2]}!Daymail` : '';
+}
+
+/** Windows 11 can open the page of one app. Windows 10 shows the whole list. */
+function windowsDefaultAppsUrl({
+  storeApp = false,
+  execPath = process.execPath,
+  release = os.release(),
+} = {}) {
+  const page = 'ms-settings:defaultapps';
+  const build = Number(String(release).split('.')[2]);
+  if (!(build >= 22000)) return page;
+  if (!storeApp) return `${page}?registeredAppUser=Daymail`;
+  const appId = storeAppId(execPath);
+  return appId ? `${page}?registeredAUMID=${encodeURIComponent(appId)}` : page;
 }
 
 module.exports = {

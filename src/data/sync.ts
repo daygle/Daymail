@@ -16,10 +16,6 @@ export const MAIL_CHECK_INTERVAL_CHOICES: MailCheckIntervalChoice[] = [
   { value: 0, label: 'Manual Only' },
 ];
 
-export function isMailCheckInterval(value: unknown): value is MailCheckInterval {
-  return MAIL_CHECK_INTERVAL_CHOICES.some((choice) => choice.value === value);
-}
-
 export interface MailDownloadRangeChoice {
   value: MailDownloadRange;
   label: string;

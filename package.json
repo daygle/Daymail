@@ -19,6 +19,7 @@
     "test:reliability": "electron test/reliability.cjs",
     "test:regression": "electron test/regression.cjs",
     "start": "npm run build && electron .",
+    "icons": "electron scripts/make-icons.cjs",
     "dist:win": "npm run build && electron-builder --win nsis --x64",
     "dist:store": "npm run build && node scripts/build-store-package.mjs",
     "dist:dir": "npm run build && electron-builder --dir"
@@ -54,9 +55,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "build/icon.png",
-      "build/tray-newmail.png",
-      "build/overlay-*.png",
+      "build/*.{ico,png}",
       "package.json"
     ],
     "asar": true,

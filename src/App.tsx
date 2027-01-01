@@ -2358,13 +2358,9 @@ export default function App() {
 
       {settingsOpen && desktop && (
         <SettingsModal
-          accentColor={accentColor}
           onAccentChange={setAccentColor}
-          mailListPreviewLines={mailListPreviewLines}
           onMailListPreviewLinesChange={setMailListPreviewLines}
-          dateFormat={dateFormat}
           onDateFormatChange={setDateFormat}
-          timeFormat={timeFormat}
           onTimeFormatChange={setTimeFormat}
           onReplyInNewWindowChange={setReplyInNewWindow}
           onShowFolderCountsChange={setShowFolderCounts}

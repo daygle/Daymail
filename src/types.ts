@@ -371,7 +371,6 @@ export interface MailtoLink {
 }
 
 export interface SetDefaultMailResult {
-  registered: boolean;
   settingsOpened: boolean;
 }
 
