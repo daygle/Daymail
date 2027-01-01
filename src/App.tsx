@@ -29,6 +29,7 @@ import type {
   MailActionResult,
   MailFilter,
   MailListPreviewLines,
+  MailSyncResult,
   MailViewButtonId,
   MailtoLink,
   TimeFormat,
@@ -154,6 +155,7 @@ export default function App() {
   const accountRef = useRef<AccountPublic | null>(null);
   const initialSyncDoneRef = useRef(false);
   const syncSeqRef = useRef(0);
+  const mailChangesRef = useRef({ count: 0, pending: new Map<Promise<unknown>, string>() });
   const searchSeqRef = useRef(0);
   const favoriteSavingRef = useRef(false);
 
@@ -446,6 +448,42 @@ export default function App() {
     [setEvents],
   );
 
+  /** Note a change to mail until the server has it. See latestMail. */
+  const trackMailChange = <T,>(accountId: string, request: Promise<T>): Promise<T> => {
+    const changes = mailChangesRef.current;
+    changes.count += 1;
+    changes.pending.set(request, accountId);
+    const done = () => {
+      changes.pending.delete(request);
+    };
+    request.then(done, done);
+    return request;
+  };
+
+  /**
+   * Load mail that is as new as the list on screen. When the user opens, moves,
+   * or deletes a message in the meantime, the loaded mail does not have that
+   * change and would undo it on screen. Then wait for the change and load again.
+   */
+  const latestMail = useCallback(
+    async (accountId: string, load: () => Promise<MailSyncResult>): Promise<MailSyncResult> => {
+      const changes = mailChangesRef.current;
+      const pending = () =>
+        [...changes.pending].filter(([, id]) => id === accountId).map(([request]) => request);
+      let before = changes.count;
+      let busy = pending().length > 0;
+      let result = await load();
+      while (busy || changes.count !== before) {
+        await Promise.allSettled(pending());
+        before = changes.count;
+        busy = false;
+        result = { ...result, ...(await window.daymail!.mail.cached(accountId)) };
+      }
+      return result;
+    },
+    [],
+  );
+
   const syncEverything = useCallback(
     async (quiet: boolean) => {
       const bridge = typeof window !== 'undefined' ? window.daymail : undefined;
@@ -456,7 +494,7 @@ export default function App() {
       setSyncing(true);
       const problems: string[] = [];
       try {
-        const result = await bridge.mail.sync(current.id);
+        const result = await latestMail(current.id, () => bridge.mail.sync(current.id));
         if (stale()) return;
         applyFolders(result.folders);
         setEmails(result.emails);
@@ -508,7 +546,7 @@ export default function App() {
         pushToast(message, { tone: 'success' });
       }
     },
-    [applyCalendars, applyFolders, pushToast],
+    [applyCalendars, applyFolders, latestMail, pushToast],
   );
 
   const resetWorkspace = () => {
@@ -542,7 +580,7 @@ export default function App() {
   const loadCachedWorkspace = async (target: AccountPublic) => {
     if (!desktop) return;
     try {
-      const cachedMail = await desktop.mail.cached(target.id);
+      const cachedMail = await latestMail(target.id, () => desktop.mail.cached(target.id));
       if (accountRef.current?.id !== target.id) return;
       if (cachedMail.folders.length > 0 || cachedMail.emails.length > 0) {
         setMailFolders(cachedMail.folders);
@@ -642,8 +680,7 @@ export default function App() {
     const accountId = account.id;
     setServerSearchStatus('searching');
     const timer = window.setTimeout(() => {
-      desktop.mail
-        .search({ query, accountId })
+      latestMail(accountId, () => desktop.mail.search({ query, accountId }))
         .then((result) => {
           if (searchSeqRef.current !== seq || accountRef.current?.id !== accountId) return;
           setMailFolders((previous) =>
@@ -666,7 +703,7 @@ export default function App() {
         });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [desktop, account, query]);
+  }, [desktop, account, latestMail, query]);
 
   const openAccountEditor = (target: AccountPublic | null = null) => {
     if (!desktop) return;
@@ -1478,8 +1515,10 @@ export default function App() {
     setEmails((previous) =>
       previous.map((email) => (before.has(email.id) ? { ...email, ...change } : email)),
     );
-    desktop.mail
-      .setFlags({ ids: [...before.keys()], accountId, ...change })
+    trackMailChange(
+      accountId,
+      desktop.mail.setFlags({ ids: [...before.keys()], accountId, ...change }),
+    )
       .then(() => {
         if (change.read !== undefined) refreshAccounts();
         if (accountRef.current?.id === accountId) onSaved?.(accountId);
@@ -1586,7 +1625,10 @@ export default function App() {
     setEmails((previous) => withOldFolders(previous, snapshots));
     void Promise.all(
       [...groupByFolder(snapshots).entries()].map(([folderId, folderIds]) =>
-        desktop.mail.move({ ids: folderIds, target: folderId, accountId }),
+        trackMailChange(
+          accountId,
+          desktop.mail.move({ ids: folderIds, target: folderId, accountId }),
+        ),
       ),
     )
       .then((results) => {
@@ -1623,8 +1665,7 @@ export default function App() {
       previous.map((email) => (movedIds.has(email.id) ? { ...email, folder: target } : email)),
     );
     clearSelectionOf(movedIds);
-    desktop.mail
-      .move({ ids: [...movedIds], target, accountId })
+    trackMailChange(accountId, desktop.mail.move({ ids: [...movedIds], target, accountId }))
       .then((result) => {
         refreshAccounts();
         if (accountRef.current?.id !== accountId) return;
@@ -1682,12 +1723,15 @@ export default function App() {
     );
     void Promise.all(
       [...groupByFolder(snapshots).entries()].map(([folderId, ids]) =>
-        desktop.mail.moveBetweenAccounts({
-          sourceAccountId: targetAccountId,
-          targetAccountId: sourceAccount.id,
-          ids,
-          target: folderId,
-        }),
+        trackMailChange(
+          sourceAccount.id,
+          desktop.mail.moveBetweenAccounts({
+            sourceAccountId: targetAccountId,
+            targetAccountId: sourceAccount.id,
+            ids,
+            target: folderId,
+          }),
+        ),
       ),
     )
       .then(() => {
@@ -1730,13 +1774,15 @@ export default function App() {
         ? `Message moved to ${label} in ${accountName}`
         : `${previous.length} messages moved to ${label} in ${accountName}`;
 
-    void desktop.mail
-      .moveBetweenAccounts({
+    void trackMailChange(
+      current.id,
+      desktop.mail.moveBetweenAccounts({
         sourceAccountId: current.id,
         targetAccountId,
         ids: [...changedIds],
         target,
-      })
+      }),
+    )
       .then((result) => {
         refreshAccounts();
         if (accountRef.current?.id !== current.id) return;
@@ -1798,7 +1844,10 @@ export default function App() {
     ].filter((request) => request.list.length > 0);
     void Promise.all(
       requests.map(({ list, permanent }) =>
-        desktop.mail.remove({ ids: list.map((email) => email.id), permanent, accountId }),
+        trackMailChange(
+          accountId,
+          desktop.mail.remove({ ids: list.map((email) => email.id), permanent, accountId }),
+        ),
       ),
     )
       .then((results) => {
@@ -1851,7 +1900,7 @@ export default function App() {
       folder === 'trash'
         ? desktop.mail.emptyTrash({ accountId: current.id })
         : desktop.mail.emptySpam({ accountId: current.id });
-    void request
+    void trackMailChange(current.id, request)
       .then((result) => {
         if (accountRef.current?.id !== current.id) return;
         clearFolderFromView();

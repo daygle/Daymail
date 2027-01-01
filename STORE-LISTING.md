@@ -15,6 +15,8 @@ MAIL
 - Search the mail on your PC and on your server
 - Create rules that move new mail to a folder
 - Add a signature and an out-of-office reply for each account
+- Check your spelling while you type
+- Open email links from web pages and other apps in Daymail
 
 CALENDAR
 - Sync calendars over CalDAV
