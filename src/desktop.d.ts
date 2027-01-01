@@ -51,6 +51,7 @@ declare global {
         isMaximized: () => Promise<boolean>;
         onMaximizedChange: (callback: (maximized: boolean) => void) => () => void;
       };
+      getVersion: () => Promise<string>;
       openExternal: (url: string) => void;
       mailto: {
         onOpen: (callback: (link: MailtoLink) => void) => () => void;

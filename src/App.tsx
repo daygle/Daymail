@@ -59,7 +59,7 @@ import { ComposePanel } from './components/ComposePanel';
 import { EventModal } from './components/EventModal';
 import { MailList } from './components/MailList';
 import { ReaderPane } from './components/ReaderPane';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsSectionId } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SourceModal } from './components/SourceModal';
 import { ToastHost } from './components/ToastHost';
@@ -137,7 +137,7 @@ export default function App() {
   const [accountChecked, setAccountChecked] = useState(!desktop);
   const [accountModal, setAccountModal] = useState<'edit' | 'add' | null>(null);
   const [accountToEdit, setAccountToEdit] = useState<AccountPublic | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const [sourceEmail, setSourceEmail] = useState<Email | null>(null);
   const [downloadingEmail, setDownloadingEmail] = useState(false);
   const [accentColor, setAccentColor] = useState<AccentColor>(DEFAULT_ACCENT);
@@ -574,7 +574,7 @@ export default function App() {
     setCalendarDate(startOfDay(new Date()));
     setSelectedDate(null);
     setEventModal(null);
-    setSettingsOpen(false);
+    setSettingsSection(null);
   };
 
   const loadCachedWorkspace = async (target: AccountPublic) => {
@@ -729,7 +729,7 @@ export default function App() {
 
   const handleOpenSettings = () => {
     if (!desktop) return;
-    setSettingsOpen(true);
+    setSettingsSection('general');
   };
 
   const activateAccount = (target: AccountPublic, initialFolder?: FolderId) => {
@@ -2168,7 +2168,7 @@ export default function App() {
         event.key.toLowerCase() === 'c' &&
         !eventModal &&
         !accountModal &&
-        !settingsOpen &&
+        !settingsSection &&
         !sourceEmail
       ) {
         event.preventDefault();
@@ -2182,7 +2182,7 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
     // Handlers below intentionally use the latest compose/selection state.
-  }, [view, eventModal, compose, selectedDate, accountModal, settingsOpen, sourceEmail]);
+  }, [view, eventModal, compose, selectedDate, accountModal, settingsSection, sourceEmail]);
 
   if (!desktop) return <DesktopRequired />;
   if (!accountChecked) return <AppLoading />;
@@ -2249,6 +2249,7 @@ export default function App() {
           account={identity}
           onOpenAccount={handleOpenAccount}
           onOpenSettings={handleOpenSettings}
+          onOpenAbout={() => setSettingsSection('about')}
         />
 
         <main className="workspace">
@@ -2405,8 +2406,9 @@ export default function App() {
         )
       )}
 
-      {settingsOpen && desktop && (
+      {settingsSection && desktop && (
         <SettingsModal
+          initialSection={settingsSection}
           onAccentChange={setAccentColor}
           onMailListPreviewLinesChange={setMailListPreviewLines}
           onDateFormatChange={setDateFormat}
@@ -2419,13 +2421,13 @@ export default function App() {
           }}
           onHiddenMailButtonsChange={setHiddenMailButtons}
           onHiddenComposeButtonsChange={setHiddenComposeButtons}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setSettingsSection(null)}
           onAddAccount={() => {
-            setSettingsOpen(false);
+            setSettingsSection(null);
             openAddAccount();
           }}
           onEditAccount={(target) => {
-            setSettingsOpen(false);
+            setSettingsSection(null);
             openAccountEditor(target);
           }}
           onAccountRemoved={(accountId, result) =>

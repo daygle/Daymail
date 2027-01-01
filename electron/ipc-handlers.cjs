@@ -341,6 +341,7 @@ function registerIpcHandlers(options = {}) {
   handle('oauth:connect', (input) => oauth.connect(input || {}));
   handle('oauth:cancel', () => oauth.cancel());
 
+  handle('app:version', () => app.getVersion());
   handle('settings:get', () => settingsStore.getSettings());
   handle('settings:save', (input) => {
     const current = settingsStore.getSettings();

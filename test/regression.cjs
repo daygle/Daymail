@@ -6630,6 +6630,7 @@ async function testMailtoSupport(call) {
     assert.deepEqual(await call('mailto:set-default'), { settingsOpened: false });
     assert.equal(await call('mailto:is-default'), false);
   }
+  assert.equal(await call('app:version'), app.getVersion());
   console.log('MAILTO_SUPPORT ok');
 }
 

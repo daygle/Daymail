@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleAlert,
   FolderOpen,
+  Info,
   Palette,
   Pencil,
   Plus,
@@ -36,6 +37,7 @@ import type {
   TimeFormat,
 } from '../types';
 import { cx, htmlToText, sanitizeSignatureHtml, signatureToHtml, textToHtml } from '../lib/utils';
+import { AboutSection } from './settings/AboutSection';
 import {
   AppearanceSection,
   GeneralSection,
@@ -46,6 +48,7 @@ import {
 import { SettingSection } from './settings/SettingRows';
 
 interface SettingsModalProps {
+  initialSection: SettingsSectionId;
   onClose: () => void;
   onAccentChange: (accent: AccentColor) => void;
   onMailListPreviewLinesChange: (lines: MailListPreviewLines) => void;
@@ -72,15 +75,23 @@ const MAIL_ROLE_FIELDS: { role: MailRole; label: string }[] = [
   { role: 'trash', label: 'Trash' },
 ];
 
-type SectionId = 'general' | 'accounts' | 'reading' | 'writing' | 'sync' | 'appearance';
+export type SettingsSectionId =
+  | 'general'
+  | 'accounts'
+  | 'reading'
+  | 'writing'
+  | 'sync'
+  | 'appearance'
+  | 'about';
 
-const SECTIONS: { id: SectionId; label: string; icon: LucideIcon }[] = [
+const SECTIONS: { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'accounts', label: 'Accounts', icon: Users },
   { id: 'reading', label: 'Reading', icon: BookOpen },
   { id: 'writing', label: 'Writing', icon: Pencil },
   { id: 'sync', label: 'Sync', icon: RefreshCw },
   { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'about', label: 'About', icon: Info },
 ];
 
 type AccountView = 'signature' | 'outOfOffice' | 'rules' | 'folders';
@@ -254,6 +265,7 @@ function ruleTargetLabel(target: string, folders?: { id: string; label: string }
 }
 
 export function SettingsModal({
+  initialSection,
   onClose,
   onAccentChange,
   onMailListPreviewLinesChange,
@@ -273,7 +285,7 @@ export function SettingsModal({
   const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
   const [savedSettings, setSavedSettings] = useState<AppSettings | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [section, setSection] = useState<SectionId>('general');
+  const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [openAccountId, setOpenAccountId] = useState('');
   const [accountView, setAccountView] = useState<AccountView>('signature');
   // Where to go after the user decides about unsaved changes.
@@ -1744,6 +1756,8 @@ export function SettingsModal({
         return <SyncSection {...props} />;
       case 'appearance':
         return <AppearanceSection {...props} />;
+      case 'about':
+        return <AboutSection />;
     }
   };
 

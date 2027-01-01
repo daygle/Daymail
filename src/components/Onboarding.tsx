@@ -87,7 +87,7 @@ export function OnboardingScreen({
             </div>
           </li>
         </ul>
-        <span className="welcome-foot">Daymail 1.0 · Windows desktop</span>
+        <span className="welcome-foot">Daymail for Windows</span>
       </aside>
 
       <main className="welcome-form">

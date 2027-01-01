@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('daymail', {
       return () => ipcRenderer.removeListener('window:maximized', listener);
     },
   },
+  getVersion: () => invoke('app:version'),
   openExternal: (url) => ipcRenderer.send('app:open-external', url),
   mailto: {
     onOpen: (callback) => {
