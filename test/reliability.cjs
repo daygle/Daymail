@@ -8,11 +8,13 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, session } = require('electron');
+const { simpleParser } = require('mailparser');
 
 const {
   makeMailStorage,
@@ -44,12 +46,12 @@ function inboxMessage(subject, messageId, extra = {}) {
 }
 
 /** Connect an account to new local servers, run the check, and remove everything. */
-async function withAccount(name, { inbox = [], folders = [], dav = null, plugins }, check) {
+async function withAccount(name, { inbox = [], folders = [], dav = null, plugins, smtpSize }, check) {
   const email = `${name}@daymail.test`;
   const storage = makeMailStorage({ inbox });
   for (const folder of folders) storage[''].folders[folder] = { messages: [] };
   const imap = await startImapServer({ user: email, password: PASSWORD, storage, plugins });
-  const smtp = await startSmtpServer({ user: email, password: PASSWORD });
+  const smtp = await startSmtpServer({ user: email, password: PASSWORD, size: smtpSize });
   let caldav = null;
   try {
     if (dav) {
@@ -129,6 +131,48 @@ const checks = {
         findEmail(await call('mail:cached'), 'Keep me');
       },
     );
+  },
+
+  async 'a large attachment is sent whole, up to the limit in the settings'() {
+    const megabyte = 1024 * 1024;
+    await withAccount('attachments', { smtpSize: 24 * megabyte }, async ({ imap, smtp }) => {
+      const bytes = crypto.randomBytes(12 * megabyte);
+      const file = (content) => ({
+        id: 'att-0',
+        name: 'photos.zip',
+        size: content.length,
+        mime: 'application/zip',
+        dataUrl: `data:application/zip;base64,${content.toString('base64')}`,
+      });
+      const message = (subject, attachments, draftId) => ({
+        draftId,
+        to: [{ name: '', email: 'sam@example.org' }],
+        subject,
+        html: '<p>Files</p>',
+        attachments,
+      });
+      const received = async (index) =>
+        (await simpleParser(smtp.messages[index].raw)).attachments[0].content;
+
+      const { warning } = await call('mail:send', message('Large', [file(bytes)]));
+      assert.ok(!warning, warning);
+      assert.ok(bytes.equals(await received(0)), 'the file must arrive unchanged');
+      assert.equal(imap.messageCount('Sent'), 1);
+
+      // A reopened draft has no file data in the window. It is read from the server.
+      const { email: draft } = await call('mail:save-draft', message('Draft', [file(bytes)]));
+      await call('mail:send', message('Draft', draft.attachments, draft.id));
+      assert.ok(bytes.equals(await received(1)), 'the file of a draft must arrive unchanged');
+
+      await call('settings:save', { maxAttachmentMb: 10 });
+      await assert.rejects(call('mail:send', message('Over', [file(bytes)])), /larger than 10 MB/);
+      await call('settings:save', { maxAttachmentMb: 20 });
+      await assert.rejects(
+        call('mail:send', message('Refused', [file(crypto.randomBytes(19 * megabyte))])),
+        /mail server did not accept .* about 17 MB/,
+      );
+      assert.equal(smtp.messages.length, 2);
+    });
   },
 
   async 'a refused star change is reported'() {

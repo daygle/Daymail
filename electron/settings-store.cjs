@@ -16,6 +16,7 @@ const DEFAULTS = Object.freeze({
   instantMail: true,
   mailListPreviewLines: 2,
   mailDownloadRange: '1m',
+  maxAttachmentMb: 20,
   dateFormat: 'mdy-abbr',
   timeFormat: '12h',
   replyInNewWindow: false,
@@ -44,6 +45,8 @@ const MAIL_CHECK_INTERVALS = [0, 15, 30, 60, 300, 900, 1800, 3600];
 const MAIL_LIST_PREVIEW_LINES = [0, 1, 2, 3];
 // How far back Daymail downloads mail for each synced folder.
 const MAIL_DOWNLOAD_RANGES = ['1m', '2m', '3m', '6m', 'all'];
+// Size limit for all attachments of one message together, in MB.
+const MAX_ATTACHMENT_MB = [5, 10, 20, 25, 50, 100];
 // Date orders and styles, and 12-hour or 24-hour clock styles.
 const DATE_FORMATS = [
   'mdy-abbr',
@@ -115,6 +118,9 @@ function normalize(raw) {
     }
     if (typeof raw.mailDownloadRange === 'string' && MAIL_DOWNLOAD_RANGES.includes(raw.mailDownloadRange)) {
       out.mailDownloadRange = raw.mailDownloadRange;
+    }
+    if (MAX_ATTACHMENT_MB.includes(raw.maxAttachmentMb)) {
+      out.maxAttachmentMb = raw.maxAttachmentMb;
     }
     if (typeof raw.dateFormat === 'string' && DATE_FORMATS.includes(raw.dateFormat)) {
       out.dateFormat = raw.dateFormat;

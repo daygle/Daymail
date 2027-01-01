@@ -835,7 +835,7 @@ export function ComposePanel({
               className="compose-attach-btn"
               onClick={() => fileInputRef.current?.click()}
               disabled={Boolean(busy)}
-              title="Attach Files (Up to 1 MB Each)"
+              title="Attach Files"
             >
               <Paperclip size={17} />
               <span>Attach</span>

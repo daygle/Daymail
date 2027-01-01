@@ -149,13 +149,14 @@ function startImapServer({ user, password, users, storage, plugins }) {
   });
 }
 
-function startSmtpServer({ user, password, users }) {
+function startSmtpServer({ user, password, users, size }) {
   const messages = [];
   const credentials = {};
   if (users && typeof users === 'object') Object.assign(credentials, users);
   else if (user) credentials[user] = password;
   const server = new SMTPServer({
     secure: false,
+    size,
     key: SMTP_KEY,
     cert: SMTP_CERT,
     authMethods: ['PLAIN', 'LOGIN'],

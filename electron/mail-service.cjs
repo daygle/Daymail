@@ -41,9 +41,10 @@ const RANGE_FETCH_BATCH = 200;
 const SEARCH_FETCH_LIMIT = 60;
 const SEARCH_PER_FOLDER = 60;
 
-const MAX_ATTACHMENT_FILE_BYTES = 1024 * 1024;
-const MAX_TOTAL_ATTACHMENT_BYTES = Math.floor(2.5 * 1024 * 1024);
 const MAX_ATTACHMENTS = 50;
+// A server can need minutes to check a large message after the upload.
+const LARGE_MESSAGE_BYTES = 5 * 1024 * 1024;
+const LARGE_MESSAGE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_INLINE_IMAGE_BYTES = 512 * 1024;
 const MAX_INLINE_IMAGE_TOTAL_BYTES = 2 * 1024 * 1024;
 
@@ -1161,7 +1162,7 @@ async function closeImap(client) {
   }
 }
 
-async function createSmtpTransport(account) {
+async function createSmtpTransport(account, messageBytes = 0) {
   return nodemailer.createTransport({
     host: account.smtp.host,
     port: account.smtp.port,
@@ -1171,7 +1172,7 @@ async function createSmtpTransport(account) {
     ...(account.allowSelfSigned ? { tls: { rejectUnauthorized: false } } : {}),
     connectionTimeout: 20000,
     greetingTimeout: 15000,
-    socketTimeout: 45000,
+    socketTimeout: messageBytes > LARGE_MESSAGE_BYTES ? LARGE_MESSAGE_TIMEOUT_MS : 45000,
     logger: false,
     debug: false,
   });
@@ -1269,10 +1270,10 @@ async function appendRaw(client, path, raw, flags) {
 
 function parseDataUrl(dataUrl) {
   if (typeof dataUrl !== 'string') return null;
-  const match = dataUrl.match(/^data:([^,]*),(.*)$/s);
-  if (!match) return null;
-  const header = match[1];
-  const payload = match[2];
+  const comma = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:') || comma < 0) return null;
+  const header = dataUrl.slice(5, comma);
+  const payload = dataUrl.slice(comma + 1);
   if (/;base64$/i.test(header)) return Buffer.from(payload, 'base64');
   try {
     return Buffer.from(decodeURIComponent(payload), 'utf8');
@@ -1282,7 +1283,9 @@ function parseDataUrl(dataUrl) {
 }
 
 function hasMissingAttachmentData(payload) {
-  return (payload.attachments || []).some((attachment) => !parseDataUrl(attachment.dataUrl));
+  return (payload.attachments || []).some(
+    (attachment) => !attachment || !String(attachment.dataUrl || '').startsWith('data:'),
+  );
 }
 
 async function loadAttachmentContents(account, emailId, existingClient) {
@@ -1321,6 +1324,7 @@ async function resolveOutgoingAttachments(account, payload, client) {
   if (rawAttachments.length > MAX_ATTACHMENTS) {
     throw new Error(`Attach up to ${MAX_ATTACHMENTS} files to one message.`);
   }
+  const { maxAttachmentMb } = settingsStore.getSettings();
   let draftAttachments = null;
   let totalBytes = 0;
   const out = [];
@@ -1342,12 +1346,11 @@ async function resolveOutgoingAttachments(account, payload, client) {
         `Attachment "${name}" is not available. Remove it and attach the file again.`,
       );
     }
-    if (content.length > MAX_ATTACHMENT_FILE_BYTES) {
-      throw new Error(`Attachment "${name}" is larger than 1 MB. Choose a smaller file.`);
-    }
     totalBytes += content.length;
-    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new Error('Attachments can total up to 2.5 MB per message. Remove a file or choose smaller files.');
+    if (totalBytes > maxAttachmentMb * 1024 * 1024) {
+      throw new Error(
+        `The attachments are larger than ${maxAttachmentMb} MB in total. Remove a file, or raise Maximum Attachment Size in Settings.`,
+      );
     }
     out.push({
       name,
@@ -2583,6 +2586,20 @@ async function downloadAttachmentUnlocked({ emailId, attachmentId, accountId }) 
 // Sending and drafts
 // ---------------------------------------------------------------------------
 
+/** A clear error when the mail server refused a message because of its size. */
+function tooLargeForServer(error) {
+  const text = String((error && error.message) || '');
+  const limit = Number((text.match(/larger than allowed (\d+)/) || [])[1]) || 0;
+  const refused = /\b5\.3\.4\b|message (size|is too|too) |too (large|big)|size limit/i.test(text);
+  if (!limit && !refused) return null;
+  // Attachments grow by more than a third when they are encoded for email.
+  const megabytes = Math.floor(limit / 1.37 / (1024 * 1024));
+  const detail = megabytes > 0 ? ` It accepts about ${megabytes} MB of attachments.` : '';
+  return new Error(
+    `Your mail server did not accept this message because it is too large.${detail} Remove a file and send it again.`,
+  );
+}
+
 async function sendMailUnlocked(payload) {
   const account = requireAccount(payload && payload.accountId);
   const cache = await loadMailCache(account.id);
@@ -2612,12 +2629,15 @@ async function sendMailUnlocked(payload) {
       client: connected ? client : null,
     });
 
-    const transporter = await createSmtpTransport(account);
+    const transporter = await createSmtpTransport(account, raw.length);
     try {
       await transporter.sendMail({
-        envelope: { from: account.email, to: recipients },
+        // With the size, a server that has a lower limit refuses before the upload.
+        envelope: { from: account.email, to: recipients, size: raw.length },
         raw,
       });
+    } catch (error) {
+      throw tooLargeForServer(error) || error;
     } finally {
       transporter.close();
     }
@@ -2626,7 +2646,9 @@ async function sendMailUnlocked(payload) {
     let sentEmail = null;
     let folders = cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [];
     try {
-      if (!connected) {
+      // The connection can time out while a large message is sent.
+      if (!connected || !client.usable) {
+        await closeImap(client);
         client = await createImapClient(account);
         await client.connect();
         connected = true;
