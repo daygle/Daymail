@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, ipcMain, shell } = require('electron');
+const { app, ipcMain, session, shell } = require('electron');
 const path = require('node:path');
 const store = require('./account-store.cjs');
 const {
@@ -24,6 +24,7 @@ const backgroundSync = require('./background-sync.cjs');
 const outOfOffice = require('./out-of-office.cjs');
 const { registerWindowsMailClient, windowsDefaultAppsUrl } = require('./mailto.cjs');
 const startup = require('./startup.cjs');
+const { applySpellCheck, spellCheckLanguages } = require('./spell-check.cjs');
 
 function serviceFor(channel) {
   if (channel.startsWith('account:')) return 'account';
@@ -350,9 +351,13 @@ function registerIpcHandlers(options = {}) {
     });
     startup.applyStartWithWindows(app, candidate.startWithWindows);
     const saved = settingsStore.updateSettings(candidate);
+    applySpellCheck({ app, session: session.defaultSession, settings: saved });
     backgroundSync.refreshBackgroundSync();
     return saved;
   });
+  handle('settings:spell-check-languages', () =>
+    spellCheckLanguages({ app, session: session.defaultSession }),
+  );
   handle('settings:desktop-shortcut-status', () =>
     startup.getDesktopShortcutStatus({ app, shell }),
   );

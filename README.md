@@ -107,6 +107,8 @@ OAuth limits:
 - **Address book:** For password accounts, enter the optional CardDAV address in Account Settings. For Google and Microsoft sign-in accounts, Daymail connects the provider address book after sign-in. Daymail syncs those contacts and saves them on this PC. In To, Cc, or Bcc, type a name or email address to see matching contacts. Press Enter or click a contact to add it. Select the address book button next to To to pick from the list.
 - Send over SMTP with To, Cc, and Bcc. Bcc addresses are not written into the message headers.
 - Rich text editor with bold, italic, underline, lists, and links.
+- **Spell check:** Daymail underlines misspelled words while you type. Right-click one to choose a suggestion or **Add to Dictionary**. Open **Settings → Spell Check** to turn it off or to choose the language. The default is your Windows language. Text is checked on your PC. The dictionary is downloaded from Google once for each language.
+- Right-click in a text box for Undo, Redo, Cut, Copy, Paste, and Select All, or on selected text for Copy.
 - Attachments and saved drafts. Drafts are stored in your server's Drafts folder.
 - Star, mark read/unread, archive, mark as spam, move to Trash, restore, and delete forever. These changes are made on the IMAP server.
 - **Mark as Spam:** Select **Spam** in the open message toolbar, or the shield button in the bar for checked messages, to move mail to the Spam folder. Open the Spam folder and select **Not Spam** to move a message back to Inbox. To move several messages at once, use the checkboxes to select them, then select **Not Spam** in the bar above the list. Daymail uses the Spam folder on the mail server.
@@ -279,6 +281,7 @@ electron/            Electron main process, preload bridge, and server services
   mail-notifications.cjs New-mail notification text
   notifications.cjs  Shows a Windows notification for mail and calendar
   tray-status.cjs    Unread count on the notification area icon and the taskbar
+  spell-check.cjs    Spell check language, and the right-click menu for text
   imap-idle.cjs      Live IMAP IDLE Inbox watcher with reconnect
   mail-service.cjs   IMAP sync, SMTP send, auto-reply send, drafts, flags, moves, attachments
   out-of-office.cjs  Out-of-office auto-reply checks and sent-sender state

@@ -4,6 +4,7 @@ const {
   Menu,
   ipcMain,
   screen,
+  session,
   shell,
   Tray,
   nativeImage,
@@ -13,6 +14,7 @@ const { pathToFileURL } = require('node:url');
 const { registerIpcHandlers } = require('./ipc-handlers.cjs');
 const { startBackgroundSync, stopBackgroundSync, runOnce } = require('./background-sync.cjs');
 const settingsStore = require('./settings-store.cjs');
+const { applySpellCheck, attachTextMenu } = require('./spell-check.cjs');
 const startup = require('./startup.cjs');
 const trayStatus = require('./tray-status.cjs');
 const accountStore = require('./account-store.cjs');
@@ -341,6 +343,7 @@ function createWindow() {
   });
 
   keepLinksOutside(win);
+  attachTextMenu(win);
 
   loadRenderer(win).catch((error) => {
     console.error('Daymail could not load its window:', error);
@@ -410,6 +413,7 @@ function createComposeWindow(payload) {
     composeWindows.delete(wcId);
   });
   keepLinksOutside(win);
+  attachTextMenu(win);
 
   loadRenderer(win, { composeWindow: '1' }).catch((error) => {
     console.error('Daymail could not load its reply window:', error);
@@ -537,6 +541,12 @@ if (!gotLock) {
         }
       }
       configureApplicationMenu();
+      // Before the first window, so that a dictionary that is not wanted is not downloaded.
+      applySpellCheck({
+        app,
+        session: session.defaultSession,
+        settings: settingsStore.getSettings(),
+      });
       registerIpcHandlers({
         onStateChanged: () => {
           void updateTrayStatus();

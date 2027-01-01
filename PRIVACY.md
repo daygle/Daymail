@@ -6,11 +6,12 @@ Daymail is a mail and calendar app that runs on your PC. The developer has no se
 
 ## What Daymail connects to
 
-Daymail connects only to the services you choose:
+Daymail connects to the services you choose, and to one server for spell check dictionaries:
 
 - **Your mail, calendar, and address book servers**, to sync, send, and change your mail, events, and contacts.
 - **Google or Microsoft**, if you sign in with one of them. You sign in on their own page in your web browser. Daymail gets a sign-in token and not your password.
 - **Servers of remote images**, only when you choose to show the images in a message. The server can then see your IP address and that you opened the message. Daymail blocks these images until you allow them.
+- **Google's download server**, to get the spell check dictionary when Daymail first starts and when you choose another language. The server can see your IP address and the language. Your text is checked on your PC and is not sent. When you turn off **Settings → Mail & Writing → Check Spelling While I Type**, Daymail downloads no more dictionaries.
 
 Links in messages open in your web browser.
 
@@ -21,6 +22,7 @@ Your provider handles the data on its servers under its own privacy policy.
 - Your account settings. Passwords and sign-in tokens are encrypted with the protection of your Windows account.
 - A copy of your synced messages, events, and contacts, so that Daymail opens quickly. This copy is not encrypted by Daymail.
 - Your app settings.
+- The spell check dictionaries, and the words you add to them. On Windows, added words also go into the dictionary of your Windows account.
 
 These files are in the app data folder of your Windows user account.
 

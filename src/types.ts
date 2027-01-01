@@ -326,8 +326,18 @@ export interface AppSettings {
   replyInNewWindow: boolean;
   showFolderCounts: boolean;
   starredEmails: boolean;
+  spellCheck: boolean;
+  /** "system", or the code of a dictionary such as "en-AU". */
+  spellCheckLanguage: string;
   hiddenMailButtons: MailViewButtonId[];
   hiddenComposeButtons: ComposeButtonId[];
+}
+
+export interface SpellCheckLanguages {
+  /** Codes of all dictionaries. Empty where the system picks the language (macOS). */
+  available: string[];
+  /** The dictionary for the system language, or an empty string without one. */
+  system: string;
 }
 
 export type InstantMailAccountState =

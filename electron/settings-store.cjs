@@ -21,6 +21,8 @@ const DEFAULTS = Object.freeze({
   replyInNewWindow: false,
   showFolderCounts: false,
   starredEmails: false,
+  spellCheck: true,
+  spellCheckLanguage: 'system',
   hiddenMailButtons: [],
   hiddenComposeButtons: [],
 });
@@ -33,6 +35,7 @@ const BOOLEAN_KEYS = [
   'replyInNewWindow',
   'showFolderCounts',
   'starredEmails',
+  'spellCheck',
 ];
 const ACCENT_COLORS = ['ember', 'blue', 'teal', 'violet', 'rose'];
 // Mail check intervals in seconds. Zero means manual checks only.
@@ -118,6 +121,13 @@ function normalize(raw) {
     }
     if (typeof raw.timeFormat === 'string' && TIME_FORMATS.includes(raw.timeFormat)) {
       out.timeFormat = raw.timeFormat;
+    }
+    // "system", or a code such as "en-AU". A code without a dictionary acts as "system".
+    if (
+      typeof raw.spellCheckLanguage === 'string' &&
+      /^[a-z]{2,8}(-[a-z0-9]{1,8}){0,3}$/i.test(raw.spellCheckLanguage)
+    ) {
+      out.spellCheckLanguage = raw.spellCheckLanguage;
     }
   }
   out.hiddenMailButtons = normalizeButtonIds(raw && raw.hiddenMailButtons, MAIL_VIEW_BUTTONS);
