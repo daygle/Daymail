@@ -24,7 +24,7 @@ public static extern int AssocQueryString(int flags, int value, string assoc, st
 '@
 $size = 260
 $name = New-Object System.Text.StringBuilder $size
-$result = [Win32.Shell]::AssocQueryString(0, 4, $progId, $null, $name, [ref]$size)
+$result = [Win32.Shell]::AssocQueryString(0, 4, $progId, [NullString]::Value, $name, [ref]$size)
 if ($result -ne 0 -or "$name" -ne 'Daymail') { throw "Windows calls the app '$name' ($result)." }
 
 foreach ($folder in @('Desktop', 'Programs')) {

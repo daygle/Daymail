@@ -102,11 +102,10 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          npm install --no-save playwright-core
           Start-Process (Get-Item release/Daymail-Setup-*.exe).FullName -ArgumentList '/S' -Wait
-          $env:EXE = "$env:LOCALAPPDATA\Programs\daymail\Daymail.exe"
-          Get-ChildItem "$env:LOCALAPPDATA\Programs"
-          node test/taskbar-diag.cjs
+          Start-Process "$env:LOCALAPPDATA\Programs\Daymail\Daymail.exe"
+          Start-Sleep 10
+          powershell -ExecutionPolicy Bypass -File test/diag.ps1
 
       - name: Keep the pictures
         if: always()
