@@ -131,6 +131,10 @@ export type OutboxEvent =
     }
   | ({ status: 'failed'; error: string } & ReturnedMessage);
 
+export type EventDeleteChange =
+  | { status: 'deleted'; id: string; accountId: string; result: CalendarChangeResult }
+  | { status: 'failed'; id: string; accountId: string; error: string };
+
 export interface RestoredMessage {
   label: string;
   accountId: string;

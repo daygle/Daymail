@@ -1487,7 +1487,7 @@ async function testSeriesEditMoveAllDay(call, servers) {
   // Delete one occurrence: the series stays and gains one EXDATE.
   const deletedOccurrenceMs = Date.UTC(2027, 2, 17, 10, 0);
   const deleteTarget = findSeriesOccurrence(edited.events, 'editable.ics', deletedOccurrenceMs);
-  const afterDeleteOne = await call('calendar:delete-event', {
+  const afterDeleteOne = await deleteEvent({
     id: deleteTarget.id,
     scope: 'single',
   });
@@ -1506,7 +1506,7 @@ async function testSeriesEditMoveAllDay(call, servers) {
 
   // Delete the whole series: the server resource is removed.
   const remainingOccurrence = editableAfterDelete[0];
-  const afterDeleteSeries = await call('calendar:delete-event', {
+  const afterDeleteSeries = await deleteEvent({
     id: remainingOccurrence.id,
     scope: 'series',
   });
@@ -6813,6 +6813,10 @@ function testTrayStatus() {
   console.log('TRAY_STATUS ok');
 }
 
+function deleteEvent(payload) {
+  return require(path.join(ELECTRON_DIR, 'caldav-service.cjs')).deleteEvent(payload);
+}
+
 function sendMail(payload) {
   return require(path.join(ELECTRON_DIR, 'mail-service.cjs')).sendMail(payload);
 }
@@ -6915,6 +6919,51 @@ async function testOutbox() {
   assert.deepEqual(files(), []);
 }
 
+/** Deleted events wait before the server deletes them, so that Undo can keep them. */
+async function testEventDeletes() {
+  const { createEventDeletes } = require(path.join(ELECTRON_DIR, 'event-deletes.cjs'));
+  const deleted = [];
+  const events = [];
+  const create = (delayMs) =>
+    createEventDeletes({
+      deleteEvent: async (payload) => {
+        if (payload.id === 'refused') throw new Error('The server refused.');
+        deleted.push(payload);
+        return { events: [], calendarIds: [] };
+      },
+      delayMs,
+      notify: (event) => events.push(event),
+    });
+  const waiting = create(60000);
+  const first = waiting.add({ id: 'first', scope: 'series', accountId: 'account-1' });
+  assert.ok(waiting.isBusy());
+  assert.equal(waiting.undo(first.id), true);
+  assert.equal(waiting.undo(first.id), false, 'an event can only be kept once');
+  await waiting.flush();
+  assert.deepEqual(deleted, [], 'an event that was kept must not be deleted');
+
+  waiting.add({ id: 'second', accountId: 'account-1' });
+  waiting.add({ id: 'refused', accountId: 'account-1' });
+  const last = waiting.add({ id: 'third', scope: 'series', accountId: 'account-1' });
+  await waiting.flush();
+  assert.deepEqual(deleted, [
+    { id: 'second', scope: 'single', accountId: 'account-1' },
+    { id: 'third', scope: 'series', accountId: 'account-1' },
+  ]);
+  assert.deepEqual(
+    events.map((event) => event.status),
+    ['deleted', 'failed', 'deleted'],
+  );
+  assert.equal(waiting.undo(last.id), false);
+  assert.ok(!waiting.isBusy());
+
+  const soon = create(10);
+  soon.add({ id: 'timed', accountId: 'account-1' });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(deleted.at(-1).id, 'timed', 'the event must be deleted after the wait');
+  assert.throws(() => soon.add({ id: 'no-account' }), /could not find/);
+}
+
 async function run() {
   const servers = await startServers();
   try {
@@ -6922,6 +6971,7 @@ async function run() {
     const store = require(path.join(ELECTRON_DIR, 'account-store.cjs'));
     await testMailtoSupport(call);
     await testOutbox();
+    await testEventDeletes();
     testMailNotifications();
     testTrayStatus();
     testCalendarReminderTiming();

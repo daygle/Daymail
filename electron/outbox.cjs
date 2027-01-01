@@ -111,19 +111,13 @@ function createOutbox({ directory, sendMail, saveDraft, hasAccount, delaySeconds
   }
 
   /** Send the waiting messages now, because Daymail quits. */
-  async function flush(timeoutMs = 30000) {
+  async function flush() {
     const work = [];
     for (const entry of entries.values()) {
       if (entry.state === 'waiting') work.push(start(entry));
       else if (entry.state === 'sending') work.push(entry.work);
     }
-    if (work.length === 0) return;
-    let timer = null;
-    const limit = new Promise((resolve) => {
-      timer = setTimeout(resolve, timeoutMs);
-    });
-    await Promise.race([Promise.all(work), limit]);
-    clearTimeout(timer);
+    await Promise.all(work);
   }
 
   const isBusy = () =>

@@ -184,6 +184,17 @@
   color: var(--danger);
 }
 
+.bulk-icon-btn.is-confirming,
+.bulk-icon-btn.is-confirming:hover {
+  width: auto;
+  padding: 0 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .move-menu-wrap {
   position: relative;
   display: inline-flex;
@@ -741,6 +752,22 @@
 .reader-action.is-danger:hover {
   background: #fdecea;
   color: var(--danger);
+}
+
+.reader-action.is-confirming,
+.reader-action.is-confirming:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* The question must show even where the buttons only have icons. */
+.reader-actions .reader-action.is-confirming {
+  width: auto;
+  padding: 0 7px;
+}
+
+.reader-actions .reader-action.is-confirming span {
+  display: inline;
 }
 
 .reader-scroll {

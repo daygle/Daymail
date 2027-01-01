@@ -29,6 +29,7 @@ import {
   formatListTime,
 } from '../lib/utils';
 import { Avatar } from './Avatar';
+import { useSecondClick } from '../lib/second-click';
 import { MoveToFolderMenu } from './MoveToFolderMenu';
 
 interface MailListProps {
@@ -161,6 +162,9 @@ export function MailList({
     : FILTERS.filter((item) => item.id !== 'starred');
   const checkedSet = new Set(checkedIds);
   const checkedEmails = emails.filter((email) => checkedSet.has(email.id));
+  // Mail in Trash cannot be brought back, so ask first. A search can list it too.
+  const deletesForever = checkedEmails.some((email) => email.folder === 'trash');
+  const deleteForever = useSecondClick(checkedIds.join(' '));
   const moveFolders = folders.filter(
     (item) =>
       item.id !== 'starred' &&
@@ -277,14 +281,17 @@ export function MailList({
           <div className="bulk-bar">
             <span className="bulk-count">{checkedIds.length} selected</span>
             <div className="bulk-actions">
-              <button
-                type="button"
-                className="bulk-text-btn"
-                onClick={onCheckAll}
-                title={allChecked ? 'Clear Selection' : 'Select All Messages'}
-              >
-                {allChecked ? 'Clear' : 'Select All'}
-              </button>
+              {/* The question needs this space in a narrow list. */}
+              {!deleteForever.confirming && (
+                <button
+                  type="button"
+                  className="bulk-text-btn"
+                  onClick={onCheckAll}
+                  title={allChecked ? 'Clear Selection' : 'Select All Messages'}
+                >
+                  {allChecked ? 'Clear' : 'Select All'}
+                </button>
+              )}
               <MoveToFolderMenu
                 folders={moveFolders}
                 onMove={onBulkMove}
@@ -340,16 +347,24 @@ export function MailList({
               )}
               <button
                 type="button"
-                className="bulk-icon-btn is-danger"
-                onClick={onBulkDelete}
-                title={folder === 'trash' ? 'Delete Forever' : 'Move to Trash'}
+                className={cx(
+                  'bulk-icon-btn is-danger',
+                  deleteForever.confirming && 'is-confirming',
+                )}
+                onClick={() => {
+                  if (deletesForever) deleteForever.click(onBulkDelete);
+                  else onBulkDelete();
+                }}
+                title={deletesForever ? 'Delete Forever' : 'Move to Trash'}
                 aria-label={
-                  folder === 'trash'
-                    ? 'Delete Selected Messages Forever'
-                    : 'Move Selected Messages to Trash'
+                  deleteForever.confirming
+                    ? 'Click Again to Delete Forever'
+                    : deletesForever
+                      ? 'Delete Selected Messages Forever'
+                      : 'Move Selected Messages to Trash'
                 }
               >
-                <Trash2 size={16} />
+                {deleteForever.confirming ? 'Click Again' : <Trash2 size={16} />}
               </button>
               <button
                 type="button"

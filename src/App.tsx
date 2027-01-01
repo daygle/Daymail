@@ -103,6 +103,19 @@ interface ReturnedCompose {
   outboxId?: string;
 }
 
+/** An event that can still be brought back with Undo. */
+interface DeletedEvent {
+  id: string;
+  eventId: string;
+  scope: EventEditScope;
+}
+
+/** All occurrences of one series have the same address before the last "#". */
+function seriesKey(eventId: string): string {
+  const index = eventId.lastIndexOf('#');
+  return index < 0 ? eventId : eventId.slice(0, index);
+}
+
 type FlagChange = Partial<Pick<Email, 'read' | 'starred'>>;
 
 /** Put back the folder each message had before a move. */
@@ -172,6 +185,7 @@ export default function App() {
   const favoriteSavingRef = useRef(false);
   const sendToastsRef = useRef(new Map<string, number>());
   const outboxRestoredRef = useRef(false);
+  const deleteToastsRef = useRef(new Map<string, number>());
 
   const refreshAccounts = useCallback(() => {
     if (!desktop) return;
@@ -224,7 +238,20 @@ export default function App() {
 
   const [emails, setEmails] = useState<Email[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [syncedEvents, setEvents] = useState<CalendarEvent[]>([]);
+  const [deletedEvents, setDeletedEvents] = useState<DeletedEvent[]>([]);
+  /** Without the events that wait to be deleted. */
+  const events = useMemo(() => {
+    if (deletedEvents.length === 0) return syncedEvents;
+    return syncedEvents.filter(
+      (event) =>
+        !deletedEvents.some((deleted) =>
+          deleted.scope === 'series'
+            ? seriesKey(event.id) === seriesKey(deleted.eventId)
+            : event.id === deleted.eventId,
+        ),
+    );
+  }, [syncedEvents, deletedEvents]);
   const [contacts, setContacts] = useState<Contact[]>([]);
 
   const [view, setView] = useState<View>('mail');
@@ -2117,6 +2144,35 @@ export default function App() {
     }
   };
 
+  const undoDeleteEvent = async (deleteId: string) => {
+    if (!desktop) return;
+    try {
+      if (await desktop.calendar.undoDelete(deleteId)) {
+        deleteToastsRef.current.delete(deleteId);
+        setDeletedEvents((previous) => previous.filter((item) => item.id !== deleteId));
+      } else {
+        pushToast('It is too late to undo. Daymail is deleting the event.', { tone: 'info' });
+      }
+    } catch (error) {
+      pushToast(errorMessage(error, 'Could not undo that action.'), { tone: 'error' });
+    }
+  };
+
+  useEffect(() => {
+    if (!desktop?.calendar) return undefined;
+    return desktop.calendar.onDeleteChanged((change) => {
+      if (change.status === 'failed') {
+        pushToast(`The event was not deleted. ${change.error}`, { tone: 'error' });
+      } else if (accountRef.current?.id === change.accountId) {
+        applyCalendarChange(change.result);
+      }
+      const toastId = deleteToastsRef.current.get(change.id);
+      if (toastId !== undefined) dismissToast(toastId);
+      deleteToastsRef.current.delete(change.id);
+      setDeletedEvents((previous) => previous.filter((item) => item.id !== change.id));
+    });
+  }, [desktop, pushToast, dismissToast, applyCalendarChange]);
+
   const handleDeleteEvent = async (
     id: string,
     scope: EventEditScope = 'single',
@@ -2126,11 +2182,18 @@ export default function App() {
     }
     const accountId = accountRef.current.id;
     try {
-      const result = await desktop.calendar.deleteEvent({ id, scope, accountId });
-      if (accountRef.current?.id !== accountId) return null;
-      applyCalendarChange(result);
+      const { id: deleteId } = await desktop.calendar.deleteEvent({ id, scope, accountId });
+      // This message stays until the event is deleted on the server.
+      const toastId = pushToast(scope === 'series' ? 'Series deleted' : 'Event deleted', {
+        tone: 'success',
+        keep: true,
+        duration: 10 * 60 * 1000,
+        actionLabel: 'Undo',
+        onAction: () => void undoDeleteEvent(deleteId),
+      });
+      deleteToastsRef.current.set(deleteId, toastId);
+      setDeletedEvents((previous) => [...previous, { id: deleteId, eventId: id, scope }]);
       setEventModal(null);
-      pushToast(scope === 'series' ? 'Series deleted' : 'Event deleted', { tone: 'success' });
       return null;
     } catch (error) {
       return errorMessage(error, 'The event could not be deleted.');

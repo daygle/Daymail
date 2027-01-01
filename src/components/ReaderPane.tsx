@@ -33,6 +33,7 @@ import {
   formatFullDate,
   prepareEmailHtml,
 } from '../lib/utils';
+import { useSecondClick } from '../lib/second-click';
 import { AttachmentGlyph } from './AttachmentGlyph';
 import { Avatar } from './Avatar';
 import { MoveToFolderMenu } from './MoveToFolderMenu';
@@ -95,6 +96,7 @@ export function ReaderPane({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [showRemoteImages, setShowRemoteImages] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const deleteForever = useSecondClick(email?.id ?? '');
 
   useEffect(() => {
     setDetailsOpen(false);
@@ -281,12 +283,19 @@ export function ReaderPane({
           {!hidden.has('delete') && (
             <button
               type="button"
-              className="reader-action is-danger"
-              onClick={() => onDelete(email.id)}
+              className={cx(
+                'reader-action is-danger',
+                deleteForever.confirming && 'is-confirming',
+              )}
+              onClick={() => {
+                // Mail in Trash cannot be brought back, so ask first.
+                if (folder === 'trash') deleteForever.click(() => onDelete(email.id));
+                else onDelete(email.id);
+              }}
               title={deleteLabel}
             >
               <Trash2 size={16} />
-              <span>{deleteLabel}</span>
+              <span>{deleteForever.confirming ? 'Click Again to Delete' : deleteLabel}</span>
             </button>
           )}
         </div>

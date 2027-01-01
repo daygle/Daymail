@@ -17,6 +17,7 @@ const {
 const { describeError } = require('./errors.cjs');
 const mail = require('./mail-service.cjs');
 const { createOutbox } = require('./outbox.cjs');
+const { createEventDeletes } = require('./event-deletes.cjs');
 const calendar = require('./caldav-service.cjs');
 const contacts = require('./carddav-service.cjs');
 const oauth = require('./oauth-service.cjs');
@@ -451,15 +452,43 @@ function registerIpcHandlers(options = {}) {
   handle('calendar:sync', (payload) =>
     calendar.syncCalendar(payload && payload.accountId),
   );
-  handle('calendar:save-event', (event) => calendar.saveEvent(event || {}));
-  handle('calendar:delete-event', (payload) => calendar.deleteEvent(payload || {}));
+  const eventDeletes = createEventDeletes({
+    deleteEvent: (payload) =>
+      calendar.deleteEvent(payload).catch((error) => {
+        console.warn('Daymail could not delete an event:', error && error.message);
+        throw new Error(describeError(error, 'CalDAV', []));
+      }),
+    delayMs: 7000,
+    notify: (change) => {
+      if (options && typeof options.onEventDelete === 'function') options.onEventDelete(change);
+    },
+  });
+  handle('calendar:save-event', async (event) => {
+    // A change to a series can move the occurrence that waits to be deleted.
+    await eventDeletes.flush();
+    return calendar.saveEvent(event || {});
+  });
+  handle('calendar:delete-event', (payload) => eventDeletes.add(payload || {}));
+  handle('calendar:undo-delete', (payload) => eventDeletes.undo(payload && payload.id));
   handle('calendar:create', (payload) => calendar.createCalendar(payload || {}));
   handle('contacts:cached', (payload) =>
     contacts.getCachedContacts(payload && payload.accountId),
   );
   handle('contacts:sync', (payload) => contacts.syncContacts(payload && payload.accountId));
   handle('sync:instant-status', () => backgroundSync.getInstantMailStatus());
-  return outbox;
+
+  /** Finish what still waits for Undo before Daymail quits. */
+  return {
+    isBusy: () => outbox.isBusy() || eventDeletes.isBusy(),
+    flush: async (timeoutMs = 30000) => {
+      let timer = null;
+      const limit = new Promise((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      await Promise.race([Promise.all([outbox.flush(), eventDeletes.flush()]), limit]);
+      clearTimeout(timer);
+    },
+  };
 }
 
 module.exports = { registerIpcHandlers };

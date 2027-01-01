@@ -123,7 +123,8 @@ OAuth limits:
 - **New mail notifications:** When background sync finds new unread Inbox mail, Daymail shows a Windows notification with the sender, subject, and account. Notifications also appear when the window is hidden in the notification area. Select a notification to open Daymail. Several new messages in one account show one summary notification. Already read messages and old mail do not cause a notification.
 - **Move to Folder:** Select **Move** in the open message toolbar, or select **Move to Folder** in the bar for checked messages, then choose any Inbox, standard, or custom folder. You can move mail without drag-and-drop. The move also works with **Undo** in the toast.
 - Drag one or more messages from the list to a folder in the sidebar to move them. Checked messages move together in multi-select mode. Drop mail on a folder under **Other Accounts** to move it to that account. Daymail copies the message and its read and star state to the target folder on the server, then deletes it from the source folder. Use **Undo** in the toast to move messages back to the first account and folder.
-- Undo from toast messages after archive, delete, restore, folder moves, bulk actions, and event moves.
+- Undo from toast messages after send, archive, delete, restore, folder moves, bulk actions, event moves, and deleted events.
+- Mail in Trash is deleted forever only after a second click.
 - HTML email bodies are sanitized with DOMPurify before display.
 
 ### Calendar
@@ -294,6 +295,7 @@ electron/            Electron main process, preload bridge, and server services
   caldav-service.cjs CalDAV sync, ICS parsing, event and calendar writes
   carddav-service.cjs CardDAV, Google, and Microsoft address book sync
   html-text.cjs      Conversion between HTML and plain text
+  event-deletes.cjs  Deleted events that wait for Undo
   errors.cjs         Friendly, redacted error messages
 src/                 React app
   components/        Mail, calendar, compose, onboarding, modal, toast UI

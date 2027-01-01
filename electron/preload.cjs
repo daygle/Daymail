@@ -125,6 +125,12 @@ contextBridge.exposeInMainWorld('daymail', {
     sync: (accountId) => invoke('calendar:sync', accountId ? { accountId } : undefined),
     saveEvent: (event) => invoke('calendar:save-event', event),
     deleteEvent: (payload) => invoke('calendar:delete-event', payload),
+    undoDelete: (id) => invoke('calendar:undo-delete', { id }),
+    onDeleteChanged: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('calendar:delete-changed', listener);
+      return () => ipcRenderer.removeListener('calendar:delete-changed', listener);
+    },
     createCalendar: (payload) => invoke('calendar:create', payload),
   },
   contacts: {

@@ -30,7 +30,7 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let quitPhase = 'idle';
-let outbox = null;
+let undoable = null;
 let trayHintShown = false;
 let rendererReady = false;
 const pendingMailto = [];
@@ -565,7 +565,12 @@ if (!gotLock) {
         session: session.defaultSession,
         settings: settingsStore.getSettings(),
       });
-      outbox = registerIpcHandlers({
+      undoable = registerIpcHandlers({
+        onEventDelete: (change) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('calendar:delete-changed', change);
+          }
+        },
         onOutboxChanged: (change) => {
           if (!mainWindow || mainWindow.isDestroyed()) return;
           mainWindow.webContents.send('outbox:changed', change);
@@ -608,11 +613,11 @@ if (!gotLock) {
       return;
     }
     const quitSettings = settingsStore.getSettings();
-    const unsent = Boolean(outbox && outbox.isBusy());
-    if (!unsent && !quitSettings.emptyTrashOnExit && !quitSettings.emptySpamOnExit) return;
+    const waiting = Boolean(undoable && undoable.isBusy());
+    if (!waiting && !quitSettings.emptyTrashOnExit && !quitSettings.emptySpamOnExit) return;
     event.preventDefault();
     quitPhase = 'cleaning';
-    void (unsent ? outbox.flush() : Promise.resolve())
+    void (waiting ? undoable.flush() : Promise.resolve())
       .then(() => runQuitCleanup())
       .catch((error) => {
         console.warn('Daymail could not empty Trash or Spam on exit:', error && error.message);

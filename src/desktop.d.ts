@@ -19,6 +19,7 @@ import type {
   DesktopShortcutStatus,
   DraftResult,
   EmptyFolderResult,
+  EventDeleteChange,
   FolderId,
   FolderMutationResult,
   FolderRoleOverrides,
@@ -189,8 +190,10 @@ declare global {
         deleteEvent: (payload: {
           id: string;
           scope?: 'single' | 'series';
-          accountId?: string;
-        }) => Promise<CalendarChangeResult>;
+          accountId: string;
+        }) => Promise<{ id: string }>;
+        undoDelete: (id: string) => Promise<boolean>;
+        onDeleteChanged: (callback: (change: EventDeleteChange) => void) => () => void;
         createCalendar: (payload: {
           name: string;
           color: string;
