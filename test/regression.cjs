@@ -6607,13 +6607,28 @@ async function testMailtoSupport(call) {
     entries.some((entry) => entry.key === 'HKCU\\Software\\RegisteredApplications' && entry.name === 'Daymail'),
     'Daymail must register its mail client capabilities',
   );
-  assert.ok(windowsDefaultAppsUrl().startsWith('ms-settings:defaultapps'));
+  assert.equal(windowsDefaultAppsUrl({ release: '10.0.19045' }), 'ms-settings:defaultapps');
+  assert.equal(
+    windowsDefaultAppsUrl({ release: '10.0.26100' }),
+    'ms-settings:defaultapps?registeredAppUser=Daymail',
+  );
+  assert.equal(
+    windowsDefaultAppsUrl({
+      release: '10.0.26100',
+      storeApp: true,
+      execPath:
+        'C:\\Program Files\\WindowsApps\\daygle.Daymail_1.0.0.0_x64__a1b2c3d4e5f6g\\app\\Daymail.exe',
+    }),
+    'ms-settings:defaultapps?registeredAUMID=daygle.Daymail_a1b2c3d4e5f6g!Daymail',
+  );
+  assert.equal(
+    windowsDefaultAppsUrl({ release: '10.0.26100', storeApp: true, execPath: 'C:\\x\\Daymail.exe' }),
+    'ms-settings:defaultapps',
+  );
 
   if (process.platform !== 'win32') {
-    assert.deepEqual(await call('mailto:set-default'), {
-      registered: false,
-      settingsOpened: false,
-    });
+    assert.deepEqual(await call('mailto:set-default'), { settingsOpened: false });
+    assert.equal(await call('mailto:default-app'), '');
   }
   console.log('MAILTO_SUPPORT ok');
 }
@@ -6663,7 +6678,7 @@ function testTrayStatus() {
   assert.equal(trayStatus.buildTrayMenuTemplate(0)[0].label, 'No unread messages');
   assert.equal(trayStatus.buildTrayMenuTemplate(1)[0].label, '1 unread message');
 
-  const calls = { image: [], tooltip: [], menu: [], title: [], overlay: [], badge: [] };
+  const calls = { icon: [], flash: [], image: [], tooltip: [], menu: [], title: [], overlay: [], badge: [] };
   const tray = {
     setImage: (image) => calls.image.push(image),
     setToolTip: (text) => calls.tooltip.push(text),
@@ -6671,10 +6686,13 @@ function testTrayStatus() {
   };
   const win = {
     setTitle: (title) => calls.title.push(title),
+    setIcon: (icon) => calls.icon.push(icon),
+    flashFrame: (on) => calls.flash.push(on),
     setOverlayIcon: (image, description) => calls.overlay.push([image, description]),
   };
   const dock = { setBadge: (value) => calls.badge.push(value) };
-  const images = { normal: 'normal-image', newMail: 'new-mail-image' };
+  const images = { normal: 'normal-image', unread: 'unread-image', newMail: 'new-mail-image' };
+  const windowIcons = { normal: 'normal-icon', newMail: 'new-mail-icon' };
   const overlayImages = {
     'overlay-3': 'overlay-3-image',
     'overlay-9plus': 'overlay-9plus-image',
@@ -6686,11 +6704,14 @@ function testTrayStatus() {
     dock,
     platform: 'win32',
     images,
+    windowIcons,
     overlayImages,
     contextMenu: 'menu-3',
   });
   assert.equal(count, 3);
-  assert.equal(calls.image.at(-1), 'new-mail-image');
+  assert.equal(calls.image.at(-1), 'unread-image');
+  assert.equal(calls.icon.at(-1), 'normal-icon');
+  assert.equal(calls.flash.at(-1), false);
   assert.equal(calls.tooltip.at(-1), 'Daymail — 3 unread messages');
   assert.equal(calls.menu.at(-1), 'menu-3');
   assert.equal(calls.title.at(-1), 'Daymail (3 unread)');
@@ -6699,30 +6720,38 @@ function testTrayStatus() {
 
   trayStatus.applyTrayStatus({
     count: 15,
+    newMail: true,
     tray,
     win,
     dock,
     platform: 'win32',
     images,
+    windowIcons,
     overlayImages,
     contextMenu: 'menu-15',
   });
   assert.equal(calls.image.at(-1), 'new-mail-image');
+  assert.equal(calls.icon.at(-1), 'new-mail-icon');
+  assert.equal(calls.flash.at(-1), true);
   assert.equal(calls.tooltip.at(-1), 'Daymail — 15 unread messages');
   assert.equal(calls.title.at(-1), 'Daymail (15 unread)');
   assert.deepEqual(calls.overlay.at(-1), ['overlay-9plus-image', '15 unread messages']);
 
   trayStatus.applyTrayStatus({
     count: 0,
+    newMail: true,
     tray,
     win,
     dock,
     platform: 'win32',
     images,
+    windowIcons,
     overlayImages,
     contextMenu: 'menu-0',
   });
   assert.equal(calls.image.at(-1), 'normal-image');
+  assert.equal(calls.icon.at(-1), 'normal-icon');
+  assert.equal(calls.flash.at(-1), false);
   assert.equal(calls.tooltip.at(-1), 'Daymail — mail and calendar');
   assert.equal(calls.title.at(-1), 'Daymail');
   assert.deepEqual(calls.overlay.at(-1), [null, '']);
@@ -6743,7 +6772,10 @@ function testTrayStatus() {
   const linuxOverlays = [];
   trayStatus.applyTrayStatus({
     count: 2,
-    win: { setOverlayIcon: (image, description) => linuxOverlays.push([image, description]) },
+    win: {
+      setTitle: () => undefined,
+      setOverlayIcon: (image, description) => linuxOverlays.push([image, description]),
+    },
     platform: 'linux',
     images,
     overlayImages: { 'overlay-2': 'overlay-2-image' },
@@ -6751,9 +6783,17 @@ function testTrayStatus() {
   assert.equal(linuxOverlays.length, 0, 'taskbar overlay badges must be Windows only');
 
   const buildDir = path.join(__dirname, '..', 'build');
-  const trayImage = nativeImage.createFromPath(path.join(buildDir, 'tray-newmail.png'));
-  assert.equal(trayImage.isEmpty(), false, 'new-mail tray icon must be present');
-  assert.deepEqual(trayImage.getSize(), { width: 64, height: 64 });
+  for (const name of ['tray-unread', 'tray-newmail']) {
+    const image = nativeImage.createFromPath(path.join(buildDir, `${name}.png`));
+    assert.deepEqual(image.getSize(), { width: 64, height: 64 }, `${name} must be present`);
+  }
+  for (const name of ['icon', 'icon-newmail', 'tray-unread', 'tray-newmail']) {
+    const file = path.join(buildDir, `${name}.ico`);
+    assert.equal(fs.readFileSync(file).readUInt16LE(2), 1, `${name}.ico must be an icon file`);
+    if (process.platform === 'win32') {
+      assert.equal(nativeImage.createFromPath(file).isEmpty(), false, `${name}.ico must load`);
+    }
+  }
   for (const key of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '9plus']) {
     const image = nativeImage.createFromPath(path.join(buildDir, `overlay-${key}.png`));
     assert.equal(image.isEmpty(), false, `overlay icon ${key} must be present`);

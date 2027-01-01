@@ -1,7 +1,6 @@
 'use strict';
 
 const { app, ipcMain, session, shell } = require('electron');
-const path = require('node:path');
 const store = require('./account-store.cjs');
 const {
   resolveAccountConfig,
@@ -371,29 +370,24 @@ function registerIpcHandlers(options = {}) {
     return true;
   });
 
+  // The name of the app that opens email links now. Only the user can change it.
+  handle('mailto:default-app', () =>
+    process.platform === 'win32' ? app.getApplicationNameForProtocol('mailto:') : '',
+  );
+
   handle('mailto:set-default', async () => {
-    if (process.platform !== 'win32') return { registered: false, settingsOpened: false };
-    // The manifest of the Store package registers mailto links.
-    let registered = startup.isStoreApp();
-    if (!registered) {
-      await registerWindowsMailClient();
-      try {
-        registered =
-          process.defaultApp && process.argv[1]
-            ? app.setAsDefaultProtocolClient('mailto', process.execPath, [path.resolve(process.argv[1])])
-            : app.setAsDefaultProtocolClient('mailto');
-      } catch (error) {
-        console.warn('Daymail could not set itself as the default mail handler:', error.message);
-      }
-    }
-    let settingsOpened = false;
+    if (process.platform !== 'win32') return { settingsOpened: false };
+    const storeApp = startup.isStoreApp();
+    // The manifest registers the Store package. A development run would register
+    // the plain electron.exe.
+    if (app.isPackaged && !storeApp) await registerWindowsMailClient();
     try {
-      await shell.openExternal(windowsDefaultAppsUrl({ storeApp: startup.isStoreApp() }));
-      settingsOpened = true;
+      await shell.openExternal(windowsDefaultAppsUrl({ storeApp }));
+      return { settingsOpened: true };
     } catch (error) {
       console.warn('Daymail could not open Windows default app settings:', error.message);
+      return { settingsOpened: false };
     }
-    return { registered: Boolean(registered), settingsOpened };
   });
 
   handle('mail:cached', (payload) => mail.getCachedMail(payload && payload.accountId));

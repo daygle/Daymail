@@ -62,41 +62,43 @@ function buildTrayMenuTemplate(count, actions = {}) {
 }
 
 /**
- * Apply the unread state to the notification area icon, the window taskbar
- * overlay (Windows), and the Dock badge (macOS). Returns the clean count.
+ * Show the mail state on the notification area icon, the window and its taskbar
+ * button (Windows), and the Dock badge (macOS). `newMail` is true while mail has
+ * arrived that the user has not looked at yet. Returns the clean unread count.
  */
 function applyTrayStatus({
   count,
+  newMail = false,
   tray,
   win,
   dock,
   platform,
-  images,
+  images = {},
+  windowIcons = {},
   overlayImages,
   contextMenu,
 } = {}) {
   const unread = normalizeUnreadCount(count);
+  const isNew = newMail && unread > 0;
   if (tray) {
-    const normalImage = images && images.normal;
-    const newMailImage = images && images.newMail;
-    const image = unread > 0 ? newMailImage || normalImage : normalImage;
-    if (image && typeof tray.setImage === 'function') tray.setImage(image);
-    if (typeof tray.setToolTip === 'function') tray.setToolTip(trayTooltip(unread));
-    if (contextMenu && typeof tray.setContextMenu === 'function') {
-      tray.setContextMenu(contextMenu);
-    }
+    const image = isNew ? images.newMail : unread > 0 ? images.unread : images.normal;
+    if (image) tray.setImage(image);
+    tray.setToolTip(trayTooltip(unread));
+    if (contextMenu) tray.setContextMenu(contextMenu);
   }
   if (win) {
-    if (typeof win.setTitle === 'function') win.setTitle(windowTitle(unread));
-    if (platform === 'win32' && typeof win.setOverlayIcon === 'function') {
+    win.setTitle(windowTitle(unread));
+    if (platform === 'win32') {
+      const icon = isNew ? windowIcons.newMail : windowIcons.normal;
+      if (icon) win.setIcon(icon);
       const assetName = overlayAssetName(unread);
       const overlay = assetName && overlayImages ? overlayImages[assetName] : null;
       win.setOverlayIcon(overlay || null, overlayDescription(unread));
+      // The taskbar button stays highlighted until the user opens the window.
+      win.flashFrame(isNew);
     }
   }
-  if (platform === 'darwin' && dock && typeof dock.setBadge === 'function') {
-    dock.setBadge(dockBadge(unread));
-  }
+  if (platform === 'darwin' && dock) dock.setBadge(dockBadge(unread));
   return unread;
 }
 

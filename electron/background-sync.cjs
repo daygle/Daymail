@@ -24,6 +24,7 @@ let running = false;
 let injectedNotifier = null;
 let injectedCalendarNotifier = null;
 let onMailStateChange = null;
+let onNewMail = null;
 let openWindow = null;
 let reminderTimer = null;
 let reminderCheckRunning = false;
@@ -246,6 +247,7 @@ async function syncAccount(account, options = {}) {
   }
   const stillConnected = store.getPublicAccount(account.id);
   if (newInbox.length > 0 && stillConnected) {
+    if (onNewMail) onNewMail();
     try {
       showNewMailNotification(stillConnected, newInbox, options);
     } catch (error) {
@@ -422,6 +424,7 @@ function startBackgroundSync(options = {}) {
       : null;
   onMailStateChange =
     options && typeof options.onMailStateChange === 'function' ? options.onMailStateChange : null;
+  onNewMail = options && typeof options.onNewMail === 'function' ? options.onNewMail : null;
   reminderIntervalMs =
     options &&
     Number.isFinite(options.calendarReminderIntervalMs) &&

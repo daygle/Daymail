@@ -38,8 +38,29 @@ const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
 const isWindows = desktop?.platform === 'win32';
 
 function DefaultMailApp({ disabled }: { disabled: boolean }) {
+  const [currentApp, setCurrentApp] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const isDefault = currentApp === 'Daymail';
+
+  // Check again when the user comes back from Windows Settings.
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      desktop?.mailto
+        .defaultApp()
+        .then((name) => {
+          if (active) setCurrentApp(name);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
 
   const handleClick = async () => {
     if (!desktop) return;
@@ -48,8 +69,8 @@ function DefaultMailApp({ disabled }: { disabled: boolean }) {
       const result = await desktop.mailto.setDefault();
       setNote(
         result.settingsOpened
-          ? 'Windows Settings is open. Choose Daymail for Mail.'
-          : 'Open Windows Settings > Apps > Default apps and choose Daymail for Mail.',
+          ? 'In Windows Settings, choose Daymail for MAILTO or Email.'
+          : 'Open Windows Settings > Apps > Default apps and choose Daymail for Email.',
       );
     } catch (error) {
       setNote(errorMessage(error, 'Daymail could not register for mailto links.'));
@@ -61,7 +82,11 @@ function DefaultMailApp({ disabled }: { disabled: boolean }) {
   return (
     <SettingRow
       label="Default Mail App"
-      note={note || 'Open email links from web pages and other apps in Daymail.'}
+      note={
+        isDefault
+          ? 'Daymail is your default mail app. Email links open in Daymail.'
+          : note || `Email links open in ${currentApp || 'another app'} now.`
+      }
     >
       <button
         type="button"
@@ -69,7 +94,7 @@ function DefaultMailApp({ disabled }: { disabled: boolean }) {
         onClick={handleClick}
         disabled={disabled || busy}
       >
-        {busy ? 'Opening…' : 'Set Daymail as Default'}
+        {busy ? 'Opening…' : isDefault ? 'Change in Windows' : 'Set Daymail as Default'}
       </button>
     </SettingRow>
   );

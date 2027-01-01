@@ -5,6 +5,8 @@ name: Windows CI
 # - package-smoke builds the real Microsoft Store package with a placeholder
 #   identity, installs it on the runner, and starts it. A broken package then
 #   shows up here and not when a version tag is pushed.
+# - installer-smoke builds the normal installer, installs it, opens an email
+#   link, and uninstalls it.
 #
 # Nothing is published. The package for the Store comes from release-windows.yml.
 
@@ -70,3 +72,45 @@ jobs:
       - name: Install and start the package
         shell: pwsh
         run: ./scripts/check-store-install.ps1
+
+  installer-smoke:
+    name: Installer smoke check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the installer
+        run: npm run dist:win -- --publish never
+
+      - name: Install, open email links, and uninstall
+        shell: pwsh
+        run: ./scripts/check-installer.ps1
+
+      # TEMPORARY: pictures of the real taskbar.
+      - name: Taskbar pictures
+        if: always()
+        shell: pwsh
+        run: |
+          npm install --no-save playwright-core
+          Start-Process (Get-Item release/Daymail-Setup-*.exe).FullName -ArgumentList '/S' -Wait
+          $env:EXE = "$env:LOCALAPPDATA\Programs\daymail\Daymail.exe"
+          Get-ChildItem "$env:LOCALAPPDATA\Programs"
+          node test/taskbar-diag.cjs
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: taskbar
+          path: diag-out

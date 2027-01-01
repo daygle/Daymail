@@ -18,9 +18,21 @@
 !macroend
 
 !macro customUnInstall
-  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Daymail"
+  ; An update runs this too. It must keep the startup setting.
+  ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Daymail"
+  ${endIf}
   DeleteRegKey SHELL_CONTEXT "Software\Classes\Daymail.mailto"
   DeleteRegKey SHELL_CONTEXT "Software\Clients\Mail\Daymail"
   DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "Daymail"
+  ; Daymail also registers itself for the current user when it starts.
+  DeleteRegKey HKCU "Software\Classes\Daymail.mailto"
+  DeleteRegKey HKCU "Software\Clients\Mail\Daymail"
+  DeleteRegValue HKCU "Software\RegisteredApplications" "Daymail"
+  ; Older versions also took over this key.
+  ReadRegStr $0 HKCU "Software\Classes\mailto\shell\open\command" ""
+  ${if} $0 == '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
+    DeleteRegKey HKCU "Software\Classes\mailto"
+  ${endIf}
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 !macroend

@@ -54,6 +54,7 @@ declare global {
       openExternal: (url: string) => void;
       mailto: {
         onOpen: (callback: (link: MailtoLink) => void) => () => void;
+        defaultApp: () => Promise<string>;
         setDefault: () => Promise<SetDefaultMailResult>;
       };
       sync: {

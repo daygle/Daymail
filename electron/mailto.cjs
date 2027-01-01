@@ -169,15 +169,24 @@ async function registerWindowsMailClient({
   return true;
 }
 
-function windowsDefaultAppsUrl({ storeApp = false } = {}) {
-  // The direct link needs the registry entries, which the Store package does not have.
-  if (storeApp) return 'ms-settings:defaultapps';
-  const parts = String(os.release() || '').split('.');
-  const build = Number(parts[2]);
-  if (Number.isFinite(build) && build >= 22000) {
-    return 'ms-settings:defaultapps?registeredAppUser=Daymail';
-  }
-  return 'ms-settings:defaultapps';
+/** The id of the Store package, which its install folder name contains. */
+function storeAppId(execPath) {
+  const match = /\\WindowsApps\\([^\\_]+)_[^\\]*_([^\\_]+)\\/i.exec(execPath);
+  return match ? `${match[1]}_${match[2]}!Daymail` : '';
+}
+
+/** Windows 11 can open the page of one app. Windows 10 shows the whole list. */
+function windowsDefaultAppsUrl({
+  storeApp = false,
+  execPath = process.execPath,
+  release = os.release(),
+} = {}) {
+  const page = 'ms-settings:defaultapps';
+  const build = Number(String(release).split('.')[2]);
+  if (!(build >= 22000)) return page;
+  if (!storeApp) return `${page}?registeredAppUser=Daymail`;
+  const appId = storeAppId(execPath);
+  return appId ? `${page}?registeredAUMID=${encodeURIComponent(appId)}` : page;
 }
 
 module.exports = {
