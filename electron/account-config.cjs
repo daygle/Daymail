@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { htmlToText, textToHtml } = require('./html-text.cjs');
 
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 const FOLDER_ROLE_KEYS = ['inbox', 'sent', 'drafts', 'archive', 'spam', 'trash'];
@@ -127,42 +128,6 @@ function isValidDateKey(value) {
  * mode, bad dates, a reversed date range, or an enabled empty message throw a
  * short message for the settings form.
  */
-function escapeHtmlText(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function plainTextToHtml(value) {
-  const clean = String(value || '').replace(/\r\n/g, '\n').trim();
-  if (!clean) return '';
-  return clean
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtmlText(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
-function htmlToPlainText(value) {
-  return String(value || '')
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+/g, ' ')
-    .replace(/ *\n */g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
 function cleanOutOfOffice(value, options = {}) {
   const strict = Boolean(options && options.strict);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -185,8 +150,8 @@ function cleanOutOfOffice(value, options = {}) {
       ? cleanLimitedHtml(value.messageHtml, MAX_OOO_HTML)
       : '';
   if (format === 'html') {
-    if (!messageHtml && message) messageHtml = plainTextToHtml(message);
-    message = messageHtml ? htmlToPlainText(messageHtml).slice(0, MAX_OOO_MESSAGE) : '';
+    if (!messageHtml && message) messageHtml = textToHtml(message);
+    message = messageHtml ? htmlToText(messageHtml).slice(0, MAX_OOO_MESSAGE) : '';
     if (!message) messageHtml = '';
   } else {
     messageHtml = '';
@@ -423,8 +388,6 @@ function resolveAccountConfig(input, existingFull) {
 module.exports = {
   resolveAccountConfig,
   resolveServerCredentials,
-  cleanCaldavUrl,
-  cleanCarddavUrl,
   cleanFolderRoles,
   cleanSyncFolders,
   cleanSignature,
@@ -433,10 +396,4 @@ module.exports = {
   cleanFavoriteFolders,
   cleanRules,
   cleanOutOfOffice,
-  FOLDER_ROLE_KEYS,
-  MAX_SIGNATURE_LENGTH,
-  MAX_SIGNATURE_HTML_LENGTH,
-  RULE_FIELDS,
-  MAX_RULES,
-  MAX_RULE_TEXT,
 };

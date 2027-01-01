@@ -14,6 +14,7 @@ import {
   getWeekDays,
   groupEventsByDate,
   layoutTimedEvents,
+  weekHourRange,
 } from '../lib/calendar';
 import {
   clamp,
@@ -40,10 +41,8 @@ interface WeekViewProps {
   timeFormat: TimeFormat;
 }
 
-const START_HOUR = 7;
-const END_HOUR = 21;
 const HOUR_HEIGHT = 54;
-const TIMED_HEIGHT = (END_HOUR - START_HOUR) * HOUR_HEIGHT;
+const LAST_MINUTE = 23 * 60 + 59;
 
 export function WeekView({
   calendarDate,
@@ -60,6 +59,10 @@ export function WeekView({
     () => groupEventsByDate(events, dateKey(days[0]), dateKey(days[days.length - 1])),
     [events, days],
   );
+  const { startHour, endHour } = useMemo(
+    () => weekHourRange([...grouped.values()].flat()),
+    [grouped],
+  );
   const calendarMap = useMemo(
     () => new Map(calendars.map((calendar) => [calendar.id, calendar])),
     [calendars],
@@ -67,12 +70,13 @@ export function WeekView({
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 46;
-  }, []);
+    // Open near 8:00 also when the grid starts earlier.
+    if (scrollRef.current) scrollRef.current.scrollTop = 46 + (7 - startHour) * HOUR_HEIGHT;
+  }, [startHour]);
 
   const hourLabels = Array.from(
-    { length: END_HOUR - START_HOUR },
-    (_, index) => START_HOUR + index,
+    { length: endHour - startHour },
+    (_, index) => startHour + index,
   );
 
   const now = new Date();
@@ -80,18 +84,18 @@ export function WeekView({
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const showNow =
     todayIndex >= 0 &&
-    nowMinutes >= START_HOUR * 60 &&
-    nowMinutes <= END_HOUR * 60;
-  const nowTop = ((nowMinutes - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+    nowMinutes >= startHour * 60 &&
+    nowMinutes <= endHour * 60;
+  const nowTop = ((nowMinutes - startHour * 60) / 60) * HOUR_HEIGHT;
 
   const handleColumnClick = (event: MouseEvent<HTMLDivElement>, key: string) => {
     if ((event.target as HTMLElement).closest('.week-event')) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const y = event.clientY - rect.top;
-    const rawMinutes = START_HOUR * 60 + (y / HOUR_HEIGHT) * 60;
+    const rawMinutes = startHour * 60 + (y / HOUR_HEIGHT) * 60;
     const snapped = Math.floor(rawMinutes / 30) * 30;
-    const start = clamp(snapped, START_HOUR * 60, END_HOUR * 60 - 30);
-    const end = Math.min(start + 60, END_HOUR * 60);
+    const start = clamp(snapped, startHour * 60, endHour * 60 - 30);
+    const end = Math.min(start + 60, endHour * 60, LAST_MINUTE);
     onCreateEvent(key, minutesToTime(start), minutesToTime(end));
   };
 
@@ -186,13 +190,13 @@ export function WeekView({
       </div>
 
       <div className="week-scroll" ref={scrollRef}>
-        <div className="week-time-grid" style={{ height: TIMED_HEIGHT }}>
+        <div className="week-time-grid" style={{ height: (endHour - startHour) * HOUR_HEIGHT }}>
           <div className="week-hours" aria-hidden="true">
             {hourLabels.map((hour) => (
               <span
                 key={hour}
-                className={cx('week-hour-label', hour === START_HOUR && 'is-first')}
-                style={{ top: (hour - START_HOUR) * HOUR_HEIGHT }}
+                className={cx('week-hour-label', hour === startHour && 'is-first')}
+                style={{ top: (hour - startHour) * HOUR_HEIGHT }}
               >
                 {formatHourLabel(hour, timeFormat)}
               </span>
@@ -215,7 +219,7 @@ export function WeekView({
                   {positioned.map(({ event, col, cols }) => {
                     const calendar = calendarMap.get(event.calendarId);
                     const color = calendar?.color ?? '#4F7DF3';
-                    const start = timeToMinutes(event.startTime) - START_HOUR * 60;
+                    const start = timeToMinutes(event.startTime) - startHour * 60;
                     const top = (start / 60) * HOUR_HEIGHT;
                     const height = Math.max(24, (eventDurationMinutes(event) / 60) * HOUR_HEIGHT - 3);
                     const compact = height < 44;

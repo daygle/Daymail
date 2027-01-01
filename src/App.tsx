@@ -26,6 +26,7 @@ import type {
   FolderId,
   FolderMeta,
   FolderMutationResult,
+  MailActionResult,
   MailFilter,
   MailListPreviewLines,
   MailViewButtonId,
@@ -44,10 +45,10 @@ import {
   isTimeFormat,
 } from './data/datetime';
 import {
+  checkRecipients,
   composePayload,
   isComposeDirty,
-  MAX_FILE_BYTES,
-  MAX_TOTAL_ATTACHMENT_BYTES,
+  readAttachments,
   withComposeBaseline,
 } from './lib/compose';
 import { AccountModal } from './components/AccountModal';
@@ -63,36 +64,23 @@ import { SourceModal } from './components/SourceModal';
 import { ToastHost } from './components/ToastHost';
 import { Topbar } from './components/Topbar';
 import {
+  contactLabel,
   cx,
   dateKey,
   downloadAttachment,
   downloadEmail,
+  errorMessage,
   escapeHtml,
   formatContact,
   formatDateShort,
   formatFullDate,
   fromDateKey,
-  parseAddressList,
-  readFileAsDataUrl,
-  sanitizeEmailHtml,
+  prepareEmailHtml,
   sanitizeSignatureHtml,
   signatureToHtml,
+  textToHtml,
   uid,
 } from './lib/utils';
-
-function mailtoBodyToHtml(body: string): string {
-  const normalized = body.replace(/\r\n?/g, '\n');
-  if (!normalized) return '';
-  return normalized
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
-}
 
 function groupByFolder(emails: Email[]): Map<string, string[]> {
   const groups = new Map<string, string[]>();
@@ -101,6 +89,25 @@ function groupByFolder(emails: Email[]): Map<string, string[]> {
     groups.get(email.folder)!.push(email.id);
   }
   return groups;
+}
+
+type FlagChange = Partial<Pick<Email, 'read' | 'starred'>>;
+
+/** Put back the folder each message had before a move. */
+function withOldFolders(emails: Email[], snapshots: Email[]): Email[] {
+  const folders = new Map(snapshots.map((email) => [email.id, email.folder]));
+  return emails.map((email) => {
+    const folder = folders.get(email.id);
+    return folder === undefined ? email : { ...email, folder };
+  });
+}
+
+function latestFolders(results: MailActionResult[]): FolderMeta[] | undefined {
+  return results.map((result) => result.folders).filter(Boolean).pop();
+}
+
+function countText(count: number): string {
+  return `${count} ${count === 1 ? 'message' : 'messages'}`;
 }
 
 function mergeEmailLists(current: Email[], incoming: Email[]): Email[] {
@@ -232,8 +239,6 @@ export default function App() {
   const [composeBusy, setComposeBusy] = useState<'send' | 'draft' | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [syncing, setSyncing] = useState(false);
-  const [hasOlder, setHasOlder] = useState<Record<string, boolean>>({});
-  const [loadingOlder, setLoadingOlder] = useState(false);
   const [serverSearchStatus, setServerSearchStatus] = useState<
     'idle' | 'searching' | 'done' | 'error'
   >('idle');
@@ -241,9 +246,8 @@ export default function App() {
   const [calendarMode, setCalendarMode] = useState<CalendarViewMode>('month');
   const [calendarDate, setCalendarDate] = useState<Date>(() => startOfDay(new Date()));
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const [visibleCalendarIds, setVisibleCalendarIds] = useState<string[]>(() =>
-    calendars.map((calendar) => calendar.id),
-  );
+  const [visibleCalendarIds, setVisibleCalendarIds] = useState<string[]>([]);
+  const knownCalendarIdsRef = useRef<Set<string>>(new Set());
   const [eventModal, setEventModal] = useState<EventModalState | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -342,7 +346,7 @@ export default function App() {
           if (email.folder === 'trash' || email.folder === 'spam') return false;
           if (searchMatchSet.has(email.id)) return true;
           const haystack =
-            `${email.subject} ${email.from.name} ${email.from.email} ${email.snippet} ${email.labels.join(' ')}`.toLowerCase();
+            `${email.subject} ${email.from.name} ${email.from.email} ${email.snippet}`.toLowerCase();
           return haystack.includes(query);
         }
         if (folder === 'starred') {
@@ -420,6 +424,18 @@ export default function App() {
     );
   }, []);
 
+  /** Show a calendar list. New calendars start visible, and hidden ones stay hidden. */
+  const applyCalendars = useCallback((list: Calendar[]) => {
+    const ids = list.map((calendar) => calendar.id);
+    const added = ids.filter((id) => !knownCalendarIdsRef.current.has(id));
+    knownCalendarIdsRef.current = new Set(ids);
+    setCalendars(list);
+    setVisibleCalendarIds((previous) => [
+      ...previous.filter((id) => ids.includes(id) && !added.includes(id)),
+      ...added,
+    ]);
+  }, []);
+
   const applyCalendarChange = useCallback(
     (change: CalendarChangeResult) => {
       setEvents((previous) => [
@@ -442,14 +458,8 @@ export default function App() {
       try {
         const result = await bridge.mail.sync(current.id);
         if (stale()) return;
-        setMailFolders(result.folders);
+        applyFolders(result.folders);
         setEmails(result.emails);
-        setHasOlder(result.hasOlder ?? {});
-        setFolder((previous) =>
-          previous === 'starred' || result.folders.some((item) => item.id === previous)
-            ? previous
-            : 'inbox',
-        );
         try {
           const list = await bridge.account.list();
           if (!stale()) setAccounts(list);
@@ -464,14 +474,8 @@ export default function App() {
         try {
           const result = await bridge.calendar.sync(current.id);
           if (stale()) return;
-          setCalendars(result.calendars);
+          applyCalendars(result.calendars);
           setEvents(result.events);
-          setVisibleCalendarIds((previous) => {
-            const ids = result.calendars.map((calendar) => calendar.id);
-            if (previous.length === 0) return ids;
-            const kept = previous.filter((id) => ids.includes(id));
-            return [...kept, ...ids.filter((id) => !kept.includes(id))];
-          });
           if (result.warnings && result.warnings.length > 0) problems.push(...result.warnings);
         } catch (error) {
           if (!stale()) problems.push(errorMessage(error, 'Could not sync the calendar.'));
@@ -504,7 +508,7 @@ export default function App() {
         pushToast(message, { tone: 'success' });
       }
     },
-    [pushToast, setCalendars, setContacts, setEmails, setEvents],
+    [applyCalendars, applyFolders, pushToast],
   );
 
   const resetWorkspace = () => {
@@ -512,14 +516,11 @@ export default function App() {
     setEmails([]);
     setSelectedEmailBody(null);
     setSearchMatches({ query: '', ids: [] });
-    setHasOlder({});
-    setLoadingOlder(false);
     setServerSearchStatus('idle');
     searchSeqRef.current += 1;
-    setCalendars([]);
+    applyCalendars([]);
     setEvents([]);
     setContacts([]);
-    setVisibleCalendarIds([]);
     setFolder('inbox');
     setFilter('all');
     setSearchQuery('');
@@ -546,20 +547,13 @@ export default function App() {
       if (cachedMail.folders.length > 0 || cachedMail.emails.length > 0) {
         setMailFolders(cachedMail.folders);
         setEmails(cachedMail.emails);
-        setHasOlder(cachedMail.hasOlder ?? {});
       }
       if (target.caldav.url) {
         const cachedCalendar = await desktop.calendar.cached(target.id);
         if (accountRef.current?.id !== target.id) return;
         if (cachedCalendar.calendars.length > 0 || cachedCalendar.events.length > 0) {
-          setCalendars(cachedCalendar.calendars);
+          applyCalendars(cachedCalendar.calendars);
           setEvents(cachedCalendar.events);
-          setVisibleCalendarIds((previous) => {
-            const ids = cachedCalendar.calendars.map((calendar) => calendar.id);
-            if (previous.length === 0) return ids;
-            const kept = previous.filter((id) => ids.includes(id));
-            return [...kept, ...ids.filter((id) => !kept.includes(id))];
-          });
         }
       }
       if (target.carddav?.url) {
@@ -655,7 +649,6 @@ export default function App() {
           setMailFolders((previous) =>
             result.folders && result.folders.length > 0 ? result.folders : previous,
           );
-          setHasOlder(result.hasOlder ?? {});
           setEmails((previous) => mergeEmailLists(previous, result.emails));
           setSearchMatches({ query, ids: result.matchedIds ?? result.emails.map((email) => email.id) });
           setServerSearchStatus('done');
@@ -769,35 +762,39 @@ export default function App() {
     }
   };
 
-  const handleDisconnected = async (result?: { revoked?: boolean }) => {
+  const handleAccountRemoved = async (removed: AccountPublic | null, revoked?: boolean) => {
     if (!desktop) return;
-    const removed = accountToEdit || accountRef.current;
-    const wasCurrent = Boolean(accountRef.current && accountRef.current.id === removed?.id);
-    const notice = disconnectNotice(removed, result?.revoked);
-    closeAccountModal();
-    let nextList: AccountPublic[] = [];
-    let nextAccount: AccountPublic | null = null;
+    const wasCurrent = Boolean(removed && accountRef.current?.id === removed.id);
+    let nextList: AccountPublic[];
+    let nextAccount: AccountPublic | null;
     try {
       [nextList, nextAccount] = await Promise.all([desktop.account.list(), desktop.account.get()]);
     } catch (listError) {
-      console.warn('Daymail could not list the accounts after disconnecting.', listError);
+      console.warn('Daymail could not list the accounts after removing one.', listError);
+      nextList = accounts.filter((item) => item.id !== removed?.id);
+      nextAccount = wasCurrent ? (nextList[0] ?? null) : accountRef.current;
     }
     setAccounts(nextList);
-    if (nextAccount) {
-      if (wasCurrent || !accountRef.current || accountRef.current.id !== nextAccount.id) {
-        activateAccount(nextAccount);
-        pushToast(`Switched to ${nextAccount.email}`, { tone: 'info' });
-      }
-    } else {
+    if (!nextAccount) {
       accountRef.current = null;
       initialSyncDoneRef.current = false;
       setAccount(null);
       resetWorkspace();
       setSyncing(false);
       setToasts([]);
+    } else if (accountRef.current?.id !== nextAccount.id) {
+      activateAccount(nextAccount);
+      pushToast(`Switched to ${nextAccount.email}`, { tone: 'info' });
     }
+    const notice = disconnectNotice(removed, revoked);
     if (notice) pushToast(notice.message, { tone: notice.tone });
     else if (!wasCurrent) pushToast(`Removed ${removed?.email || 'the account'}.`, { tone: 'info' });
+  };
+
+  const handleDisconnected = (result?: { revoked?: boolean }) => {
+    const removed = accountToEdit || accountRef.current;
+    closeAccountModal();
+    void handleAccountRemoved(removed, result?.revoked);
   };
 
   const handleAccountUpdated = (saved: AccountPublic) => {
@@ -837,7 +834,6 @@ export default function App() {
     if (result.account) handleAccountUpdated(result.account);
     setMailFolders(result.folders);
     setEmails(result.emails ?? []);
-    setHasOlder(result.hasOlder ?? {});
     setFolder((previous) => {
       if (openFolder && result.folderId) return result.folderId;
       const mapped = result.renamedFolders?.[previous] ?? previous;
@@ -943,39 +939,6 @@ export default function App() {
       });
   };
 
-  const handleAccountRemovedFromSettings = async (
-    accountId: string,
-    result: { revoked?: boolean },
-  ) => {
-    if (!desktop) return;
-    const removed = accounts.find((item) => item.id === accountId) || null;
-    const wasCurrent = accountRef.current?.id === accountId;
-    let nextList: AccountPublic[] = [];
-    let nextAccount: AccountPublic | null = null;
-    try {
-      [nextList, nextAccount] = await Promise.all([desktop.account.list(), desktop.account.get()]);
-    } catch (listError) {
-      console.warn('Daymail could not list the accounts after removing one.', listError);
-    }
-    setAccounts(nextList);
-    if (nextAccount) {
-      if (wasCurrent) {
-        activateAccount(nextAccount);
-        pushToast(`Switched to ${nextAccount.email}`, { tone: 'info' });
-      }
-    } else {
-      accountRef.current = null;
-      initialSyncDoneRef.current = false;
-      setAccount(null);
-      resetWorkspace();
-      setSyncing(false);
-      setToasts([]);
-    }
-    const notice = disconnectNotice(removed, result.revoked);
-    if (notice) pushToast(notice.message, { tone: notice.tone });
-    else if (!wasCurrent) pushToast(`Removed ${removed?.email || 'the account'}.`, { tone: 'info' });
-  };
-
   // Keep a sensible message selected in the reading pane without changing its state.
   useEffect(() => {
     if (view !== 'mail') return;
@@ -1019,13 +982,14 @@ export default function App() {
   // -------------------------------------------------------------------------
 
   const persistDraftFromCompose = useCallback(
-    async (draftCompose: ComposeState, updateComposeId: boolean): Promise<void> => {
+    async (draftCompose: ComposeState): Promise<void> => {
       const bridge = typeof window !== 'undefined' ? window.daymail : undefined;
       const current = accountRef.current;
       if (!bridge || !current) {
         throw new Error('Connect a mail server before saving a draft.');
       }
       const result = await bridge.mail.saveDraft(composePayload(draftCompose, current.id));
+      if (accountRef.current?.id !== current.id) return;
       const saved = result.email;
       setEmails((previous) => [
         saved,
@@ -1039,13 +1003,6 @@ export default function App() {
           : previous,
       );
       applyFolders(result.folders);
-      if (updateComposeId) {
-        setCompose((previous) =>
-          previous && previous.sessionId === draftCompose.sessionId
-            ? { ...previous, draftId: saved.id }
-            : previous,
-        );
-      }
     },
     [applyFolders],
   );
@@ -1055,7 +1012,7 @@ export default function App() {
       const previousCompose = compose;
       void (async () => {
         try {
-          await persistDraftFromCompose(previousCompose, false);
+          await persistDraftFromCompose(previousCompose);
           pushToast('Previous message saved to Drafts', { tone: 'info' });
         } catch (error) {
           pushToast(
@@ -1076,7 +1033,7 @@ export default function App() {
       account.signatureHtml,
       account.signatureFormat,
     );
-    const mailtoHtml = mailtoBodyToHtml(pendingMailto.body);
+    const mailtoHtml = textToHtml(pendingMailto.body);
     openCompose({
       sessionId: uid('compose'),
       mode: 'new',
@@ -1173,8 +1130,8 @@ export default function App() {
     const subject = /^re:/i.test(trimmedSubject)
       ? trimmedSubject
       : `Re: ${trimmedSubject}`.trim();
-    const sanitized = sanitizeEmailHtml(rawBody);
-    const intro = `On ${formatFullDate(email.timestamp, dateFormat, timeFormat)}, ${escapeHtml(formatContact(email.from))} wrote:`;
+    const sanitized = prepareEmailHtml(rawBody).html;
+    const intro = `On ${formatFullDate(email.timestamp, dateFormat, timeFormat)}, ${escapeHtml(contactLabel(email.from))} wrote:`;
     const signatureHtml = signatureToHtml(
       accountRef.current?.signature,
       accountRef.current?.signatureHtml,
@@ -1252,8 +1209,8 @@ export default function App() {
     const subject = /^fwd?:/i.test(trimmedSubject)
       ? trimmedSubject
       : `Fwd: ${trimmedSubject}`.trim();
-    const sanitized = sanitizeEmailHtml(rawBody);
-    const forwardedHeader = `<p class="compose-quote-intro">---------- Forwarded message ----------<br>From: ${escapeHtml(formatContact(email.from))}<br>Date: ${formatFullDate(email.timestamp, dateFormat, timeFormat)}<br>Subject: ${escapeHtml(email.subject || '(no subject)')}<br>To: ${escapeHtml(email.to.map(formatContact).join(', '))}</p><blockquote class="compose-quote">${sanitized}</blockquote>`;
+    const sanitized = prepareEmailHtml(rawBody).html;
+    const forwardedHeader = `<p class="compose-quote-intro">---------- Forwarded message ----------<br>From: ${escapeHtml(contactLabel(email.from))}<br>Date: ${formatFullDate(email.timestamp, dateFormat, timeFormat)}<br>Subject: ${escapeHtml(email.subject || '(no subject)')}<br>To: ${escapeHtml(email.to.map(contactLabel).join(', '))}</p><blockquote class="compose-quote">${sanitized}</blockquote>`;
     const signatureHtml = signatureToHtml(
       accountRef.current?.signature,
       accountRef.current?.signatureHtml,
@@ -1303,6 +1260,11 @@ export default function App() {
     });
   };
 
+  /** Close one message. A message opened in the meantime stays open. */
+  const closeCompose = (sessionId: string) => {
+    setCompose((previous) => (previous?.sessionId === sessionId ? null : previous));
+  };
+
   const updateCompose = (patch: Partial<ComposeState>) => {
     setCompose((previous) => (previous ? { ...previous, ...patch } : previous));
     if (composeError && ('to' in patch || 'cc' in patch || 'bcc' in patch)) {
@@ -1310,27 +1272,8 @@ export default function App() {
     }
   };
 
-  const handleComposeClose = async () => {
-    if (!compose || composeBusy) return;
-    if (!isComposeDirty(compose)) {
-      setCompose(null);
-      setComposeError(null);
-      return;
-    }
-    setComposeBusy('draft');
-    try {
-      await persistDraftFromCompose(compose, false);
-      pushToast('Draft saved', { tone: 'success' });
-      setCompose(null);
-      setComposeError(null);
-    } catch (error) {
-      setComposeError(errorMessage(error, 'The draft could not be saved.'));
-    } finally {
-      setComposeBusy(null);
-    }
-  };
-
-  const handleSaveDraft = async () => {
+  /** Close the message panel. Unsent text is saved to Drafts first. */
+  const saveDraftAndClose = async () => {
     if (!compose || composeBusy) return;
     if (!isComposeDirty(compose)) {
       setCompose(null);
@@ -1340,10 +1283,9 @@ export default function App() {
     setComposeBusy('draft');
     setComposeError(null);
     try {
-      await persistDraftFromCompose(compose, false);
+      await persistDraftFromCompose(compose);
       pushToast('Draft saved', { tone: 'success' });
-      setCompose(null);
-      setComposeError(null);
+      closeCompose(compose.sessionId);
     } catch (error) {
       setComposeError(errorMessage(error, 'The draft could not be saved.'));
     } finally {
@@ -1353,23 +1295,11 @@ export default function App() {
 
   const handleSendCompose = async () => {
     if (!compose || composeBusy) return;
-    const to = parseAddressList(compose.to);
-    const cc = parseAddressList(compose.cc);
-    const bcc = parseAddressList(compose.bcc);
-
-    if (to.invalid.length > 0 || cc.invalid.length > 0 || bcc.invalid.length > 0) {
-      setComposeError('Check the email addresses. Use commas to separate people.');
+    const recipients = checkRecipients(compose);
+    if (recipients.error) {
+      setComposeError(recipients.error);
       return;
     }
-    const recipients = [...to.contacts, ...cc.contacts, ...bcc.contacts];
-    if (recipients.length === 0) {
-      setComposeError('Add at least one recipient before sending.');
-      return;
-    }
-
-    const firstRecipient = recipients[0];
-    const recipientLabel = firstRecipient.name || firstRecipient.email;
-    const suffix = recipients.length > 1 ? ` and ${recipients.length - 1} more` : '';
     const bridge = typeof window !== 'undefined' ? window.daymail : undefined;
 
     if (!bridge || !accountRef.current) {
@@ -1382,6 +1312,9 @@ export default function App() {
     const accountId = accountRef.current.id;
     try {
       const result = await bridge.mail.send(composePayload(compose, accountId));
+      if (result.warning) pushToast(result.warning, { tone: 'error' });
+      pushToast(`Message sent to ${recipients.label}`, { tone: 'success' });
+      if (accountRef.current?.id !== accountId) return;
       const draftId = compose.draftId;
       setEmails((previous) => {
         const withoutDraft = draftId
@@ -1396,14 +1329,16 @@ export default function App() {
         return withoutDraft;
       });
       applyFolders(result.folders);
-      if (result.warning) pushToast(result.warning, { tone: 'error' });
-      pushToast(`Message sent to ${recipientLabel}${suffix}`, { tone: 'success' });
-      setCompose(null);
-      setComposeError(null);
+      closeCompose(compose.sessionId);
       setComposeBusy(null);
       if (!result.sentEmail) void syncEverything(true);
     } catch (error) {
-      setComposeError(errorMessage(error, 'The message could not be sent.'));
+      const message = errorMessage(error, 'The message could not be sent.');
+      if (accountRef.current?.id !== accountId) {
+        pushToast(message, { tone: 'error' });
+        return;
+      }
+      setComposeError(message);
       setComposeBusy(null);
     }
   };
@@ -1411,38 +1346,8 @@ export default function App() {
   const handleAddAttachments = async (files: FileList | File[]) => {
     if (!compose) return;
     const sessionId = compose.sessionId;
-    const incoming = Array.from(files);
-    let runningSize = compose.attachments.reduce((sum, item) => sum + item.size, 0);
-    const added: Attachment[] = [];
-
-    for (const file of incoming) {
-      if (file.size > MAX_FILE_BYTES) {
-        pushToast(`${file.name} is too large. Files are limited to 1 MB each.`, {
-          tone: 'error',
-        });
-        continue;
-      }
-      if (runningSize + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-        pushToast('Attachments are limited to 2.5 MB total.', {
-          tone: 'error',
-        });
-        break;
-      }
-      try {
-        const dataUrl = await readFileAsDataUrl(file);
-        added.push({
-          id: uid('att'),
-          name: file.name,
-          size: file.size,
-          mime: file.type || 'application/octet-stream',
-          dataUrl,
-        });
-        runningSize += file.size;
-      } catch {
-        pushToast(`Could not attach ${file.name}.`, { tone: 'error' });
-      }
-    }
-
+    const { added, problems } = await readAttachments(files, compose.attachments);
+    for (const problem of problems) pushToast(problem, { tone: 'error' });
     if (added.length > 0) {
       setCompose((previous) =>
         previous && previous.sessionId === sessionId
@@ -1473,8 +1378,12 @@ export default function App() {
     if (downloadingEmail) return;
     setDownloadingEmail(true);
     try {
-      const result = await bridge.mail.getSource({ emailId: email.id, accountId: current.id });
-      if (!downloadEmail(typeof result?.source === 'string' ? result.source : '', email.subject)) {
+      const { bytes } = await bridge.mail.getSource({
+        emailId: email.id,
+        accountId: current.id,
+        format: 'bytes',
+      });
+      if (!downloadEmail(bytes, email.subject)) {
         pushToast('The email could not be downloaded.', { tone: 'error' });
         return;
       }
@@ -1534,33 +1443,6 @@ export default function App() {
     setSelectedEmailId(null);
     setSelectionMode(false);
     setCheckedIds([]);
-    setLoadingOlder(false);
-  };
-
-  const handleLoadOlder = async () => {
-    const bridge = typeof window !== 'undefined' ? window.daymail : undefined;
-    const current = accountRef.current;
-    if (!bridge || !current || loadingOlder || folder === 'starred') return;
-    setLoadingOlder(true);
-    try {
-      const result = await bridge.mail.loadOlder({ folder, accountId: current.id });
-      if (accountRef.current?.id !== current.id) return;
-      setMailFolders(result.folders);
-      setEmails((previous) => mergeEmailLists(previous, result.emails));
-      setHasOlder(result.hasOlder ?? {});
-      bridge.account
-        .list()
-        .then((list) => {
-          if (accountRef.current?.id === current.id) setAccounts(list);
-        })
-        .catch(() => undefined);
-    } catch (error) {
-      if (accountRef.current?.id === current.id) {
-        pushToast(errorMessage(error, 'Could not load older messages.'), { tone: 'error' });
-      }
-    } finally {
-      setLoadingOlder(false);
-    }
   };
 
   const handleFilterChange = (nextFilter: MailFilter) => {
@@ -1580,6 +1462,59 @@ export default function App() {
     if (value.trim() && view !== 'mail') setView('mail');
   };
 
+  /**
+   * Change read or star marks at once in the list, then on the server. A failed
+   * change is taken back, unless another account is open by then.
+   */
+  const changeFlags = (
+    targets: Email[],
+    change: FlagChange,
+    failure: string,
+    onSaved?: (accountId: string) => void,
+  ) => {
+    const accountId = accountRef.current?.id;
+    if (!desktop || !accountId || targets.length === 0) return;
+    const before = new Map(targets.map((email) => [email.id, email]));
+    setEmails((previous) =>
+      previous.map((email) => (before.has(email.id) ? { ...email, ...change } : email)),
+    );
+    desktop.mail
+      .setFlags({ ids: [...before.keys()], accountId, ...change })
+      .then(() => {
+        if (change.read !== undefined) refreshAccounts();
+        if (accountRef.current?.id === accountId) onSaved?.(accountId);
+      })
+      .catch((error) => {
+        pushToast(errorMessage(error, failure), { tone: 'error' });
+        if (accountRef.current?.id !== accountId) return;
+        setEmails((previous) =>
+          previous.map((email) => {
+            const old = before.get(email.id);
+            if (!old) return email;
+            return {
+              ...email,
+              ...(change.read === undefined ? {} : { read: old.read }),
+              ...(change.starred === undefined ? {} : { starred: old.starred }),
+            };
+          }),
+        );
+      });
+  };
+
+  const markRead = (targets: Email[], failure: string) => {
+    changeFlags(targets, { read: true }, failure, (accountId) =>
+      pushToast(`${countText(targets.length)} marked as read`, {
+        tone: 'success',
+        actionLabel: 'Undo',
+        onAction: () => {
+          if (accountRef.current?.id !== accountId) return;
+          const marked = targets.map((email) => ({ ...email, read: true }));
+          changeFlags(marked, { read: false }, 'Could not undo that action.');
+        },
+      }),
+    );
+  };
+
   const handleOpenEmail = (id: string) => {
     if (selectionMode) {
       setCheckedIds((previous) =>
@@ -1592,68 +1527,20 @@ export default function App() {
     const email = emails.find((item) => item.id === id);
     if (!email || !desktop || !accountRef.current) return;
     setSelectedEmailId(id);
-    if (!email.read) {
-      setEmails((previous) =>
-        previous.map((item) => (item.id === id ? { ...item, read: true } : item)),
-      );
-      desktop.mail
-        .setFlags({ ids: [id], read: true })
-        .then(() => refreshAccounts())
-        .catch((error) => {
-          setEmails((previous) =>
-            previous.map((item) => (item.id === id ? { ...item, read: false } : item)),
-          );
-          pushToast(errorMessage(error, 'Could not mark the message as read.'), {
-            tone: 'error',
-          });
-        });
-    }
+    if (!email.read) changeFlags([email], { read: true }, 'Could not mark the message as read.');
     if (email.folder === 'drafts') void openDraft(email);
   };
 
   const toggleStar = (id: string) => {
-    if (!starredEmails) return;
     const target = emails.find((email) => email.id === id);
-    if (!target || !desktop || !accountRef.current) return;
-    const nextStarred = !target.starred;
-    setEmails((previous) =>
-      previous.map((email) =>
-        email.id === id ? { ...email, starred: nextStarred } : email,
-      ),
-    );
-    desktop.mail
-      .setFlags({ ids: [id], starred: nextStarred })
-      .then(() => undefined)
-      .catch((error) => {
-        setEmails((previous) =>
-          previous.map((email) =>
-            email.id === id ? { ...email, starred: target.starred } : email,
-          ),
-        );
-        pushToast(errorMessage(error, 'Could not change the star.'), { tone: 'error' });
-      });
+    if (!starredEmails || !target) return;
+    changeFlags([target], { starred: !target.starred }, 'Could not change the star.');
   };
 
   const toggleRead = (id: string) => {
     const target = emails.find((email) => email.id === id);
-    if (!target || !desktop || !accountRef.current) return;
-    const nextRead = !target.read;
-    setEmails((previous) =>
-      previous.map((email) => (email.id === id ? { ...email, read: nextRead } : email)),
-    );
-    desktop.mail
-      .setFlags({ ids: [id], read: nextRead })
-      .then(() => refreshAccounts())
-      .catch((error) => {
-        setEmails((previous) =>
-          previous.map((email) =>
-            email.id === id ? { ...email, read: target.read } : email,
-          ),
-        );
-        pushToast(errorMessage(error, 'Could not change the message state.'), {
-          tone: 'error',
-        });
-      });
+    if (!target) return;
+    changeFlags([target], { read: !target.read }, 'Could not change the message state.');
   };
 
   const toggleSelectionMode = () => {
@@ -1676,177 +1563,110 @@ export default function App() {
   };
 
   const bulkMarkRead = () => {
-    if (!desktop || !accountRef.current) return;
-    const idSet = new Set(checkedIds);
-    const changed = emails
-      .filter((email) => idSet.has(email.id) && !email.read)
-      .map((email) => ({ ...email }));
-    if (changed.length === 0) {
-      setCheckedIds([]);
-      setSelectionMode(false);
-      return;
-    }
-    setEmails((previous) =>
-      previous.map((email) => (idSet.has(email.id) ? { ...email, read: true } : email)),
+    markRead(
+      emails.filter((email) => checkedIds.includes(email.id) && !email.read),
+      'Could not mark the messages as read.',
     );
-    setCheckedIds([]);
-    setSelectionMode(false);
-    const count = changed.length;
-    const message = `${count} ${count === 1 ? 'message' : 'messages'} marked as read`;
-    const ids = changed.map((email) => email.id);
-    const changedIds = new Set(ids);
-
-    desktop.mail
-      .setFlags({ ids, read: true })
-      .then(() => {
-        refreshAccounts();
-        pushToast(message, {
-          tone: 'success',
-          actionLabel: 'Undo',
-          onAction: () => {
-            setEmails((previous) =>
-              previous.map((email) =>
-                ids.includes(email.id) ? { ...email, read: false } : email,
-              ),
-            );
-            desktop.mail
-              .setFlags({ ids, read: false })
-              .then(() => refreshAccounts())
-              .catch((error) => {
-                setEmails((previous) =>
-                  previous.map((email) =>
-                    ids.includes(email.id) ? { ...email, read: true } : email,
-                  ),
-                );
-                pushToast(errorMessage(error, 'Could not undo that action.'), {
-                  tone: 'error',
-                });
-              });
-          },
-        });
-      })
-      .catch((error) => {
-        setEmails((previous) =>
-          previous.map((email) =>
-            changedIds.has(email.id) ? { ...email, read: false } : email,
-          ),
-        );
-        pushToast(errorMessage(error, 'Could not mark the messages as read.'), {
-          tone: 'error',
-        });
-      });
+    cancelSelection();
   };
 
   // -------------------------------------------------------------------------
   // Archive, delete, restore (with server sync and undo)
   // -------------------------------------------------------------------------
 
-  const undoMoveGroups = (
-    groups: Map<string, string[]>,
-    snapshots: Email[],
-    optimisticFolderForUndo: FolderId,
-    onFolderApplied: (folders?: FolderMeta[]) => void,
-    restoreOnUndoFailure: () => void,
-  ) => {
-    if (!desktop || !accountRef.current) return;
-    const idSet = new Set(snapshots.map((email) => email.id));
-    setEmails((previous) =>
-      previous.map((email) => {
-        const old = snapshots.find((item) => item.id === email.id);
-        return old ? { ...email, folder: old.folder } : email;
-      }),
-    );
+  /** Close the selection, and the open message when it leaves the list. */
+  const clearSelectionOf = (ids: Set<string>) => {
+    cancelSelection();
+    if (selectedEmailId && ids.has(selectedEmailId)) setSelectedEmailId(null);
+  };
+
+  const undoMove = (snapshots: Email[], movedTo: FolderId, accountId: string) => {
+    if (!desktop || accountRef.current?.id !== accountId) return;
+    const ids = new Set(snapshots.map((email) => email.id));
+    setEmails((previous) => withOldFolders(previous, snapshots));
     void Promise.all(
-      [...groups.entries()].map(([folderId, ids]) =>
-        desktop.mail.move({ ids, target: folderId }),
+      [...groupByFolder(snapshots).entries()].map(([folderId, folderIds]) =>
+        desktop.mail.move({ ids: folderIds, target: folderId, accountId }),
       ),
     )
       .then((results) => {
-        const folders = results
-          .map((result) => result.folders)
-          .filter((value): value is FolderMeta[] => Boolean(value))
-          .pop();
-        onFolderApplied(folders);
         refreshAccounts();
+        if (accountRef.current?.id !== accountId) return;
+        applyFolders(latestFolders(results));
       })
       .catch((error) => {
-        // Put the UI back to the state before Undo; the server still has the moved messages.
-        setEmails((previous) =>
-          previous.map((email) =>
-            idSet.has(email.id) ? { ...email, folder: optimisticFolderForUndo } : email,
-          ),
-        );
-        restoreOnUndoFailure();
         pushToast(errorMessage(error, 'Could not undo that action.'), { tone: 'error' });
+        if (accountRef.current?.id !== accountId) return;
+        // The server still has the messages in the folder they were moved to.
+        setEmails((previous) =>
+          previous.map((email) => (ids.has(email.id) ? { ...email, folder: movedTo } : email)),
+        );
+      });
+  };
+
+  /**
+   * Move messages at once in the list, then on the server. `describe` makes the
+   * text of the message that offers Undo.
+   */
+  const relocateEmails = (
+    ids: string[],
+    target: FolderId,
+    describe: (count: number) => string,
+    failure: string,
+  ) => {
+    const accountId = accountRef.current?.id;
+    if (!desktop || !accountId || target === 'starred') return;
+    const moved = emails.filter((email) => ids.includes(email.id) && email.folder !== target);
+    if (moved.length === 0) return;
+    const movedIds = new Set(moved.map((email) => email.id));
+    setEmails((previous) =>
+      previous.map((email) => (movedIds.has(email.id) ? { ...email, folder: target } : email)),
+    );
+    clearSelectionOf(movedIds);
+    desktop.mail
+      .move({ ids: [...movedIds], target, accountId })
+      .then((result) => {
+        refreshAccounts();
+        if (accountRef.current?.id !== accountId) return;
+        applyFolders(result.folders);
+        pushToast(describe(moved.length), {
+          tone: 'success',
+          actionLabel: 'Undo',
+          onAction: () => undoMove(moved, target, accountId),
+        });
+      })
+      .catch((error) => {
+        pushToast(errorMessage(error, failure), { tone: 'error' });
+        if (accountRef.current?.id !== accountId) return;
+        setEmails((previous) => withOldFolders(previous, moved));
       });
   };
 
   const moveEmailsToFolder = (ids: string[], target: FolderId) => {
-    const current = accountRef.current;
-    if (!desktop || !current || target === 'starred') return;
-    const idSet = new Set(ids);
-    const changed = emails.filter(
-      (email) => idSet.has(email.id) && email.folder !== target,
-    );
-    if (changed.length === 0) return;
-    const previous = changed.map((email) => ({ ...email }));
-    const changedIds = new Set(previous.map((email) => email.id));
     const label = folderLabel(target, folderLabels);
-
-    setEmails((prev) =>
-      prev.map((email) =>
-        changedIds.has(email.id) ? { ...email, folder: target } : email,
-      ),
+    relocateEmails(
+      ids,
+      target,
+      (count) => `${count === 1 ? 'Message' : countText(count)} moved to ${label}`,
+      ids.length === 1 ? 'Could not move the message.' : 'Could not move the messages.',
     );
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && changedIds.has(selectedEmailId)) setSelectedEmailId(null);
-
-    const message =
-      previous.length === 1
-        ? `Message moved to ${label}`
-        : `${previous.length} messages moved to ${label}`;
-
-    void desktop.mail
-      .move({ ids: [...changedIds], target })
-      .then((result) => {
-        if (accountRef.current?.id !== current.id) return;
-        applyFolders(result.folders);
-        refreshAccounts();
-        pushToast(message, {
-          tone: 'success',
-          actionLabel: 'Undo',
-          onAction: () => {
-            if (accountRef.current?.id !== current.id) return;
-            undoMoveGroups(
-              groupByFolder(previous),
-              previous,
-              target,
-              applyFolders,
-              () => undefined,
-            );
-          },
-        });
-      })
-      .catch((error) => {
-        if (accountRef.current?.id !== current.id) return;
-        setEmails((prev) =>
-          prev.map((email) => {
-            const old = previous.find((item) => item.id === email.id);
-            return old ? { ...email, folder: old.folder } : email;
-          }),
-        );
-        pushToast(
-          errorMessage(
-            error,
-            previous.length === 1
-              ? 'Could not move the message.'
-              : 'Could not move the messages.',
-          ),
-          { tone: 'error' },
-        );
-      });
   };
+
+  const archiveEmails = (ids: string[]) =>
+    relocateEmails(
+      ids,
+      'archive',
+      (count) => `${count === 1 ? 'Message' : countText(count)} archived`,
+      'Could not archive the message.',
+    );
+
+  const restoreEmails = (ids: string[]) =>
+    relocateEmails(
+      ids,
+      'inbox',
+      (count) => (count === 1 ? 'Moved to Inbox' : `${countText(count)} moved to Inbox`),
+      'Could not move the message.',
+    );
 
   const undoCrossAccountMove = (
     snapshots: Email[],
@@ -1903,9 +1723,7 @@ export default function App() {
     const accountName = targetAccount.email;
 
     setEmails((prev) => prev.filter((email) => !changedIds.has(email.id)));
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && changedIds.has(selectedEmailId)) setSelectedEmailId(null);
+    clearSelectionOf(changedIds);
 
     const message =
       previous.length === 1
@@ -1956,164 +1774,65 @@ export default function App() {
     else moveEmailsToAccount(ids, targetAccountId, target);
   };
 
-  const archiveEmails = (ids: string[]) => {
-    if (!desktop || !accountRef.current) return;
-    const idSet = new Set(ids);
-    const changed = emails.filter(
-      (email) => idSet.has(email.id) && email.folder !== 'archive',
-    );
-    if (changed.length === 0) return;
-    const previous = changed.map((email) => ({ ...email }));
-
-    setEmails((prev) =>
-      prev.map((email) =>
-        idSet.has(email.id) && email.folder !== 'archive'
-          ? { ...email, folder: 'archive' }
-          : email,
-      ),
-    );
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && idSet.has(selectedEmailId)) setSelectedEmailId(null);
-
-    const message =
-      previous.length === 1 ? 'Message archived' : `${previous.length} messages archived`;
-    const targetIds = previous.map((email) => email.id);
-
-    desktop.mail
-      .move({ ids: targetIds, target: 'archive' })
-      .then((result) => {
-        applyFolders(result.folders);
-        refreshAccounts();
-        pushToast(message, {
-          tone: 'success',
-          actionLabel: 'Undo',
-          onAction: () =>
-            undoMoveGroups(
-              groupByFolder(previous),
-              previous,
-              'archive',
-              applyFolders,
-              () => undefined,
-            ),
-        });
-      })
-      .catch((error) => {
-        setEmails((prev) =>
-          prev.map((email) => {
-            const old = previous.find((item) => item.id === email.id);
-            return old ? { ...email, folder: old.folder } : email;
-          }),
-        );
-        pushToast(errorMessage(error, 'Could not archive the message.'), {
-          tone: 'error',
-        });
-      });
-  };
-
+  /** Move messages to Trash. Messages that are in Trash already are deleted forever. */
   const deleteEmails = (ids: string[]) => {
-    if (!desktop || !accountRef.current) return;
-    const idSet = new Set(ids);
-    const changed = emails.filter((email) => idSet.has(email.id));
-    if (changed.length === 0) return;
-    const previous = changed.map((email) => ({ ...email }));
-    const allPermanent = changed.every((email) => email.folder === 'trash');
+    const accountId = accountRef.current?.id;
+    if (!desktop || !accountId) return;
+    const removed = emails.filter((email) => ids.includes(email.id));
+    if (removed.length === 0) return;
+    const removedIds = new Set(removed.map((email) => email.id));
+    const toTrash = removed.filter((email) => email.folder !== 'trash');
+    const forever = removed.filter((email) => email.folder === 'trash');
 
-    setEmails((prev) =>
-      prev.flatMap((email) => {
-        if (!idSet.has(email.id)) return [email];
-        if (email.folder === 'trash') return [];
-        return [{ ...email, folder: 'trash' as const }];
+    setEmails((previous) =>
+      previous.flatMap((email) => {
+        if (!removedIds.has(email.id)) return [email];
+        return email.folder === 'trash' ? [] : [{ ...email, folder: 'trash' }];
       }),
     );
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && idSet.has(selectedEmailId)) setSelectedEmailId(null);
+    clearSelectionOf(removedIds);
 
-    const message = allPermanent
-      ? previous.length === 1
-        ? 'Message deleted forever'
-        : `${previous.length} messages deleted forever`
-      : previous.length === 1
-        ? 'Message moved to Trash'
-        : `${previous.length} messages moved to Trash`;
-
-    const restoreSnapshot = () => {
-      setEmails((prev) => {
-        const restored = prev.map((email) => {
-          const old = previous.find((item) => item.id === email.id);
-          return old ?? email;
-        });
-        const missing = previous.filter((old) => !prev.some((email) => email.id === old.id));
-        return [...restored, ...missing];
-      });
-    };
-
-    if (allPermanent) {
-      void desktop.mail
-        .remove({ ids: previous.map((email) => email.id), permanent: true })
-        .then((result) => {
-          applyFolders(result.folders);
-          pushToast(message, { tone: 'success' });
-        })
-        .catch((error) => {
-          restoreSnapshot();
-          pushToast(errorMessage(error, 'Could not delete the message.'), {
-            tone: 'error',
-          });
-        });
-      return;
-    }
-
-    const toTrash = changed.filter((email) => email.folder !== 'trash');
-    const alreadyTrash = changed.filter((email) => email.folder === 'trash');
-    const tasks: Promise<{ folders?: FolderMeta[] }>[] = [];
-    if (toTrash.length > 0) {
-      tasks.push(
-        desktop.mail.remove({
-          ids: toTrash.map((email) => email.id),
-          permanent: false,
-        }),
-      );
-    }
-    if (alreadyTrash.length > 0) {
-      tasks.push(
-        desktop.mail.remove({
-          ids: alreadyTrash.map((email) => email.id),
-          permanent: true,
-        }),
-      );
-    }
-    void Promise.all(tasks)
+    const requests = [
+      { list: toTrash, permanent: false },
+      { list: forever, permanent: true },
+    ].filter((request) => request.list.length > 0);
+    void Promise.all(
+      requests.map(({ list, permanent }) =>
+        desktop.mail.remove({ ids: list.map((email) => email.id), permanent, accountId }),
+      ),
+    )
       .then((results) => {
-        const folders = results
-          .map((result) => result.folders)
-          .filter((value): value is FolderMeta[] => Boolean(value))
-          .pop();
-        applyFolders(folders);
         refreshAccounts();
-        const trashSnapshots = toTrash.map((email) => ({ ...email }));
-        if (trashSnapshots.length > 0) {
-          pushToast(message, {
-            tone: 'success',
-            actionLabel: 'Undo',
-            onAction: () =>
-              undoMoveGroups(
-                groupByFolder(trashSnapshots),
-                trashSnapshots,
-                'trash',
-                applyFolders,
-                () => undefined,
-              ),
-          });
-        } else {
-          pushToast(message, { tone: 'success' });
+        if (accountRef.current?.id !== accountId) return;
+        applyFolders(latestFolders(results));
+        const subject = removed.length === 1 ? 'Message' : countText(removed.length);
+        if (toTrash.length === 0) {
+          pushToast(`${subject} deleted forever`, { tone: 'success' });
+          return;
         }
+        pushToast(`${subject} moved to Trash`, {
+          tone: 'success',
+          actionLabel: 'Undo',
+          onAction: () => undoMove(toTrash, 'trash', accountId),
+        });
       })
       .catch((error) => {
-        restoreSnapshot();
-        pushToast(errorMessage(error, 'Could not move the message to Trash.'), {
-          tone: 'error',
+        pushToast(
+          errorMessage(
+            error,
+            toTrash.length === 0
+              ? 'Could not delete the message.'
+              : 'Could not move the message to Trash.',
+          ),
+          { tone: 'error' },
+        );
+        if (accountRef.current?.id !== accountId) return;
+        setEmails((previous) => {
+          const present = new Set(previous.map((email) => email.id));
+          return [
+            ...withOldFolders(previous, removed),
+            ...removed.filter((email) => !present.has(email.id)),
+          ];
         });
       });
   };
@@ -2122,17 +1841,12 @@ export default function App() {
     const current = accountRef.current;
     if (!desktop || !current) return;
     const label = folder === 'trash' ? 'Trash' : 'Spam';
-    const folderEmails = emails.filter((email) => email.folder === folder);
-    if (folderEmails.length === 0) return;
-    const folderIds = new Set(folderEmails.map((email) => email.id));
-    const clearFolderFromView = () => {
+    const clearFolderFromView = () =>
       setEmails((prev) => prev.filter((email) => email.folder !== folder));
-      setHasOlder((prev) => ({ ...prev, [folder]: false }));
-    };
     clearFolderFromView();
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && folderIds.has(selectedEmailId)) setSelectedEmailId(null);
+    clearSelectionOf(
+      new Set(emails.filter((email) => email.folder === folder).map((email) => email.id)),
+    );
     const request =
       folder === 'trash'
         ? desktop.mail.emptyTrash({ accountId: current.id })
@@ -2149,122 +1863,14 @@ export default function App() {
         if (accountRef.current?.id === current.id) void loadCachedWorkspace(current);
       });
   };
-  const handleEmptyTrash = () => handleEmptyFolder('trash');
-  const handleEmptySpam = () => handleEmptyFolder('spam');
 
-  const handleMarkFolderRead = (targetFolder: FolderId, folderName?: string) => {
-    if (!desktop || !accountRef.current) return;
-    const changed = emails
-      .filter((email) => email.folder === targetFolder && !email.read)
-      .map((email) => ({ ...email }));
-    if (changed.length === 0) {
-      pushToast(
-        folderName
-          ? `${folderName} has no unread messages.`
-          : 'This folder has no unread messages.',
-        { tone: 'info' },
-      );
+  const handleMarkFolderRead = (targetFolder: FolderId, folderName = 'This folder') => {
+    const unread = emails.filter((email) => email.folder === targetFolder && !email.read);
+    if (unread.length === 0) {
+      pushToast(`${folderName} has no unread messages.`, { tone: 'info' });
       return;
     }
-    const ids = changed.map((email) => email.id);
-    const idSet = new Set(ids);
-    setEmails((previous) =>
-      previous.map((email) => (idSet.has(email.id) ? { ...email, read: true } : email)),
-    );
-    const count = changed.length;
-    const message = `${count} ${count === 1 ? 'message' : 'messages'} marked as read`;
-    desktop.mail
-      .setFlags({ ids, read: true })
-      .then(() => {
-        refreshAccounts();
-        pushToast(message, {
-          tone: 'success',
-          actionLabel: 'Undo',
-          onAction: () => {
-            setEmails((previous) =>
-              previous.map((email) =>
-                idSet.has(email.id) ? { ...email, read: false } : email,
-              ),
-            );
-            desktop.mail
-              .setFlags({ ids, read: false })
-              .then(() => refreshAccounts())
-              .catch((error) => {
-                setEmails((previous) =>
-                  previous.map((email) =>
-                    idSet.has(email.id) ? { ...email, read: true } : email,
-                  ),
-                );
-                pushToast(errorMessage(error, 'Could not undo that action.'), {
-                  tone: 'error',
-                });
-              });
-          },
-        });
-      })
-      .catch((error) => {
-        setEmails((previous) =>
-          previous.map((email) =>
-            idSet.has(email.id) ? { ...email, read: false } : email,
-          ),
-        );
-        pushToast(errorMessage(error, 'Could not mark the folder as read.'), {
-          tone: 'error',
-        });
-      });
-  };
-
-  const restoreEmails = (ids: string[], message: string) => {
-    if (!desktop || !accountRef.current) return;
-    const idSet = new Set(ids);
-    const changed = emails.filter(
-      (email) => idSet.has(email.id) && email.folder !== 'inbox',
-    );
-    if (changed.length === 0) return;
-    const previous = changed.map((email) => ({ ...email }));
-
-    setEmails((prev) =>
-      prev.map((email) =>
-        idSet.has(email.id) && email.folder !== 'inbox'
-          ? { ...email, folder: 'inbox' }
-          : email,
-      ),
-    );
-    setCheckedIds([]);
-    setSelectionMode(false);
-    if (selectedEmailId && idSet.has(selectedEmailId)) setSelectedEmailId(null);
-
-    const toastMessage =
-      previous.length === 1 ? message : `${previous.length} messages moved to Inbox`;
-    desktop.mail
-      .move({ ids: previous.map((email) => email.id), target: 'inbox' })
-      .then((result) => {
-        applyFolders(result.folders);
-        refreshAccounts();
-        pushToast(toastMessage, {
-          tone: 'success',
-          actionLabel: 'Undo',
-          onAction: () =>
-            undoMoveGroups(
-              groupByFolder(previous),
-              previous,
-              'inbox',
-              applyFolders,
-              () => undefined,
-            ),
-        });
-      })
-      .catch((error) => {
-        setEmails((prev) =>
-          prev.map((email) => {
-            const old = previous.find((item) => item.id === email.id);
-            return old ? { ...email, folder: old.folder } : email;
-          }),
-        );
-        pushToast(errorMessage(error, 'Could not move the message.'), {
-          tone: 'error',
-        });
-      });
+    markRead(unread, 'Could not mark the folder as read.');
   };
 
   // -------------------------------------------------------------------------
@@ -2313,11 +1919,10 @@ export default function App() {
     const previous = events.find((event) => event.id === nextEvent.id);
     const scope = nextEvent.scope === 'series' ? 'series' : 'single';
     const movedCalendar = Boolean(previous && previous.calendarId !== nextEvent.calendarId);
+    const accountId = accountRef.current.id;
     try {
-      const result = await desktop.calendar.saveEvent({
-        ...nextEvent,
-        accountId: accountRef.current.id,
-      });
+      const result = await desktop.calendar.saveEvent({ ...nextEvent, accountId });
+      if (accountRef.current?.id !== accountId) return null;
       applyCalendarChange(result);
       if (!visibleCalendarIds.includes(nextEvent.calendarId)) {
         setVisibleCalendarIds((previousIds) =>
@@ -2352,12 +1957,10 @@ export default function App() {
     if (!calendarSynced || !desktop || !accountRef.current) {
       return 'Calendar is not connected. Add a CalDAV address in Account Settings.';
     }
+    const accountId = accountRef.current.id;
     try {
-      const result = await desktop.calendar.deleteEvent({
-        id,
-        scope,
-        accountId: accountRef.current.id,
-      });
+      const result = await desktop.calendar.deleteEvent({ id, scope, accountId });
+      if (accountRef.current?.id !== accountId) return null;
       applyCalendarChange(result);
       setEventModal(null);
       pushToast(scope === 'series' ? 'Series deleted' : 'Event deleted', { tone: 'success' });
@@ -2391,9 +1994,12 @@ export default function App() {
     setEvents((prev) => prev.map((event) => (event.id === id ? updated : event)));
     try {
       const result = await desktop.calendar.saveEvent({ ...updated, accountId });
+      if (accountRef.current?.id !== accountId) return;
       applyCalendarChange(result);
     } catch (error) {
-      setEvents((prev) => prev.map((event) => (event.id === id ? previous : event)));
+      if (accountRef.current?.id === accountId) {
+        setEvents((prev) => prev.map((event) => (event.id === id ? previous : event)));
+      }
       pushToast(errorMessage(error, 'Could not move the event.'), { tone: 'error' });
       return;
     }
@@ -2404,7 +2010,7 @@ export default function App() {
         void (async () => {
           try {
             const result = await desktop.calendar.saveEvent({ ...previous, accountId });
-            applyCalendarChange(result);
+            if (accountRef.current?.id === accountId) applyCalendarChange(result);
           } catch (error) {
             pushToast(errorMessage(error, 'Could not undo that move.'), { tone: 'error' });
           }
@@ -2427,18 +2033,11 @@ export default function App() {
       return { ok: false, error: 'Add a CalDAV address in Account Settings to create calendars.' };
     }
 
+    const accountId = accountRef.current.id;
     try {
-      const result = await desktop.calendar.createCalendar({
-        name: cleanName,
-        color,
-        accountId: accountRef.current.id,
-      });
-      setCalendars(result.calendars);
-      setVisibleCalendarIds((previous) => {
-        const ids = result.calendars.map((calendar) => calendar.id);
-        const kept = previous.filter((id) => ids.includes(id));
-        return [...kept, ...ids.filter((id) => !kept.includes(id))];
-      });
+      const result = await desktop.calendar.createCalendar({ name: cleanName, color, accountId });
+      if (accountRef.current?.id !== accountId) return { ok: true };
+      applyCalendars(result.calendars);
       pushToast(`Calendar “${cleanName}” created`, { tone: 'success' });
       return { ok: true };
     } catch (error) {
@@ -2624,17 +2223,14 @@ export default function App() {
                 onBulkRead={bulkMarkRead}
                 onBulkArchive={() => archiveEmails(checkedIds)}
                 onBulkSpam={() => moveEmailsToFolder(checkedIds, 'spam')}
-                onBulkNotSpam={() => restoreEmails(checkedIds, 'Moved to Inbox')}
+                onBulkNotSpam={() => restoreEmails(checkedIds)}
                 onBulkDelete={() => deleteEmails(checkedIds)}
                 onBulkMove={(target) => moveEmailsToFolder(checkedIds, target)}
-                onEmptyTrash={handleEmptyTrash}
-                onEmptySpam={handleEmptySpam}
+                onEmptyTrash={() => handleEmptyFolder('trash')}
+                onEmptySpam={() => handleEmptyFolder('spam')}
                 onCancelSelection={cancelSelection}
                 onResetFilter={() => handleFilterChange('all')}
                 onClearSearch={() => handleSearchChange('')}
-                hasOlder={Boolean(hasOlder[folder])}
-                loadingOlder={loadingOlder}
-                onLoadOlder={handleLoadOlder}
                 serverSearchStatus={serverSearchStatus}
                 folders={foldersForSidebar}
                 folderLabels={folderLabels}
@@ -2646,7 +2242,7 @@ export default function App() {
                 email={selectedEmail}
                 onArchive={(id) => archiveEmails([id])}
                 onDelete={(id) => deleteEmails([id])}
-                onRestore={(id) => restoreEmails([id], 'Moved to Inbox')}
+                onRestore={(id) => restoreEmails([id])}
                 onSpam={(id) => moveEmailsToFolder([id], 'spam')}
                 onToggleRead={toggleRead}
                 onToggleStar={toggleStar}
@@ -2699,9 +2295,9 @@ export default function App() {
           compose={compose}
           error={composeError}
           onChange={updateCompose}
-          onClose={handleComposeClose}
+          onClose={saveDraftAndClose}
           onSend={handleSendCompose}
-          onSaveDraft={handleSaveDraft}
+          onSaveDraft={saveDraftAndClose}
           onToggleMinimize={() =>
             setCompose((previous) =>
               previous ? { ...previous, minimized: !previous.minimized } : previous,
@@ -2787,12 +2383,25 @@ export default function App() {
             setSettingsOpen(false);
             openAccountEditor(target);
           }}
-          onAccountRemoved={handleAccountRemovedFromSettings}
+          onAccountRemoved={(accountId, result) =>
+            handleAccountRemoved(
+              accounts.find((item) => item.id === accountId) ?? null,
+              result.revoked,
+            )
+          }
           onAccountUpdated={handleAccountUpdated}
         />
       )}
 
-      {sourceEmail && <SourceModal email={sourceEmail} onClose={() => setSourceEmail(null)} />}
+      {sourceEmail && (
+        <SourceModal
+          email={sourceEmail}
+          accountId={account.id}
+          onDownload={handleDownloadEmail}
+          downloading={downloadingEmail}
+          onClose={() => setSourceEmail(null)}
+        />
+      )}
 
       <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>

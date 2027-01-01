@@ -124,11 +124,8 @@ function createDesktopShortcut({
 }
 
 module.exports = {
-  LOGIN_ITEM_NAME,
-  SHORTCUT_FILE_NAME,
   buildLoginItemSettings,
   applyStartWithWindows,
-  desktopShortcutPath,
   getDesktopShortcutStatus,
   createDesktopShortcut,
 };

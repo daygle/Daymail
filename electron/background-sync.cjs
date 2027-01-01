@@ -267,6 +267,8 @@ async function runOnce(options = {}) {
     for (const account of store.listAccounts()) {
       await syncAccount(account, options);
     }
+  } catch (error) {
+    console.warn('Daymail background sync stopped early:', error && error.message);
   } finally {
     running = false;
   }
@@ -283,7 +285,7 @@ function enqueueLiveSync(accountId) {
       while (started && token === sessionToken && pendingLiveAccountIds.size > 0) {
         const nextId = pendingLiveAccountIds.values().next().value;
         pendingLiveAccountIds.delete(nextId);
-        const account = store.getFullAccount(nextId);
+        const account = store.getPublicAccount(nextId);
         if (!account) continue;
         await syncAccount(account, {});
       }
@@ -295,7 +297,9 @@ function enqueueLiveSync(accountId) {
         }
       }
     }
-  })();
+  })().catch((error) => {
+    console.warn('Daymail could not sync new mail:', error && error.message);
+  });
 }
 
 function setWatcherState(state) {
@@ -331,9 +335,16 @@ function startWatcherFor(account) {
 function reconcileWatchers() {
   if (!started) return;
   const settings = settingsStore.getSettings();
-  const accounts = store.listAccounts();
   if (!settings.instantMail) {
     for (const id of [...liveWatchers.keys()]) stopWatcherFor(id);
+    return;
+  }
+  let accounts;
+  try {
+    accounts = store.listAccounts();
+  } catch (error) {
+    // Keep the current watchers. The next account or settings change tries again.
+    console.warn('Daymail could not update instant mail:', error && error.message);
     return;
   }
   const currentIds = new Set(accounts.map((account) => account.id));
@@ -478,7 +489,7 @@ function getBackgroundSyncState() {
 
 async function refreshMailAccount(accountId) {
   if (!accountId) return;
-  const account = store.getFullAccount(accountId);
+  const account = store.getPublicAccount(accountId);
   if (!account) return;
   try {
     const result = await mail.syncMailFor(accountId);

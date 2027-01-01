@@ -119,6 +119,15 @@ function startImapServer({ user, password, users, storage, plugins }) {
     return mailbox && Array.isArray(mailbox.messages) ? mailbox.messages.length : 0;
   };
   const hasMailbox = (path) => Boolean(imap.getMailbox(path));
+  /** Answer NO to these commands, as a server does when a rule or quota blocks them. */
+  const refuse = (...commands) => {
+    for (const command of commands) {
+      imap.setCommandHandler(command, (connection, parsed, data, done) => {
+        connection.sendStatus(parsed, data, 'NO', 'Refused by the test server', null, 'REFUSED');
+        done();
+      });
+    }
+  };
   return new Promise((resolve, reject) => {
     const onError = (error) => reject(error);
     imap.server.once('error', onError);
@@ -130,6 +139,7 @@ function startImapServer({ user, password, users, storage, plugins }) {
         appendTo,
         messageCount,
         hasMailbox,
+        refuse,
         close: () =>
           new Promise((done) => {
             imap.close(() => done());

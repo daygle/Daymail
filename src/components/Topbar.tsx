@@ -89,7 +89,7 @@ export function Topbar({
               event.currentTarget.blur();
             }
           }}
-          placeholder="Search mail, people, or labels…"
+          placeholder="Search mail and people…"
           aria-label="Search mail"
           spellCheck={false}
           autoComplete="off"

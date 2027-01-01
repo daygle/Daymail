@@ -25,7 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ComposeButtonId, ComposeState, Contact } from '../types';
-import { cx, escapeHtml, formatContact, sanitizeSignatureHtml } from '../lib/utils';
+import { cx, escapeHtml, formatContact, parseAddressList, sanitizeSignatureHtml } from '../lib/utils';
 import { AttachmentGlyph } from './AttachmentGlyph';
 
 interface ComposePanelProps {
@@ -274,11 +274,9 @@ export function ComposePanel({
     const before = value.slice(0, caret);
     const match = before.match(/(?:^|[,;])\s*([^,;]*)$/);
     const token = (match ? match[1] : '').trim();
-    const completed = before
-      .slice(0, match ? before.length - match[1].length : before.length)
-      .split(/[,;]/)
-      .map((part) => part.trim().toLowerCase())
-      .filter(Boolean);
+    const completed = parseAddressList(
+      before.slice(0, match ? before.length - match[1].length : before.length),
+    ).contacts.map((contact) => contact.email.toLowerCase());
     const query = token.toLowerCase();
     const seen = new Set<string>();
     const out: Contact[] = [];

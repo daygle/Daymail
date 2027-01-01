@@ -48,6 +48,7 @@ app.setPath('userData', DATA_ROOT);
 
 process.env.DAYMAIL_GOOGLE_CLIENT_ID = 'regression-client-id';
 process.env.DAYMAIL_GOOGLE_CLIENT_SECRET = 'regression-client-secret';
+process.env.DAYMAIL_MICROSOFT_CLIENT_ID = 'regression-microsoft-client-id';
 
 const CALENDAR_EVENT_DAY = 5;
 
@@ -580,7 +581,6 @@ async function testMigration(call, servers, store) {
           timestamp: new Date().toISOString(),
           read: false,
           starred: false,
-          labels: [],
           attachments: [],
         },
       },
@@ -1651,7 +1651,9 @@ function stopChildProcess(child) {
 function runFreshElectronRestartProbe() {
   const probePath = path.join(__dirname, 'restart-probe.cjs');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [probePath], {
+    // Forward --no-sandbox so the suite also runs as root (containers, CI).
+    const args = app.commandLine.hasSwitch('no-sandbox') ? ['--no-sandbox', probePath] : [probePath];
+    const child = spawn(process.execPath, args, {
       cwd: path.join(__dirname, '..'),
       env: { ...process.env, DAYMAIL_TEST_PROFILE: DATA_ROOT },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -3985,11 +3987,6 @@ async function testMailDownloadRange(call) {
 
     const oneMonth = await call('mail:sync');
     assert.deepEqual(subjects(oneMonth), ['Range 5 days'], 'one month must download only recent mail');
-    assert.equal(
-      oneMonth.hasOlder?.inbox,
-      false,
-      'mail in the download range must not show a Load Older button',
-    );
 
     await call('settings:save', { mailDownloadRange: '2m' });
     const twoMonths = await call('mail:sync');
@@ -4043,7 +4040,6 @@ async function testMailDownloadRange(call) {
       ].sort(),
       'All Emails must download every message in the mailbox',
     );
-    assert.equal(allMail.hasOlder?.inbox, false, 'All Emails must not need an older page');
 
     await call('settings:save', { mailDownloadRange: '1m' });
     const shorter = await call('mail:sync');
@@ -5020,8 +5016,18 @@ async function testOAuthAddressBook(call, servers, store) {
     json: async () => body,
   });
   const originalFetch = global.fetch;
+  const tokenRequests = [];
   global.fetch = async (url, init = {}) => {
     const text = String(url);
+    if (text === microsoftDef.tokenUrl) {
+      const params = Object.fromEntries(new URLSearchParams(String(init.body)));
+      tokenRequests.push(params);
+      return jsonResponse({
+        access_token: 'microsoft-contacts-token',
+        refresh_token: 'microsoft-refresh-2',
+        expires_in: 3600,
+      });
+    }
     if (!text.startsWith('https://graph.microsoft.com/v1.0/')) {
       throw new Error(`Unexpected network request in OAuth address book test: ${text}`);
     }
@@ -5099,8 +5105,8 @@ async function testOAuthAddressBook(call, servers, store) {
     carddav: { url: 'https://graph.microsoft.com/v1.0/me/contacts' },
     allowSelfSigned: false,
     oauth: {
-      accessToken: 'microsoft-contacts-token',
-      refreshToken: '',
+      accessToken: 'microsoft-mail-token',
+      refreshToken: 'microsoft-refresh-1',
       expiresAt: Date.now() + 3600000,
     },
   });
@@ -5119,8 +5125,18 @@ async function testOAuthAddressBook(call, servers, store) {
       graphRequests.every(
         (request) => request.authorization === 'Bearer microsoft-contacts-token',
       ),
-      'Microsoft Graph contacts requests must use the sign-in Bearer token',
+      'Microsoft Graph contacts requests must use the contacts token, not the mail token',
     );
+    assert.equal(tokenRequests.length, 1, 'one contacts token must serve the whole sync');
+    assert.equal(tokenRequests[0].refresh_token, 'microsoft-refresh-1');
+    assert.equal(
+      tokenRequests[0].scope,
+      'offline_access https://graph.microsoft.com/Contacts.Read',
+      'the contacts token request must name only the contacts service',
+    );
+    const savedOAuth = store.getFullAccount(microsoftAccount.id).oauth;
+    assert.equal(savedOAuth.accessToken, 'microsoft-mail-token', 'the mail token must stay saved');
+    assert.equal(savedOAuth.refreshToken, 'microsoft-refresh-2', 'a rotated token must be saved');
     assert.ok(graphRequests.some((request) => request.url.includes('$skiptoken=2')));
     const microsoftCache = JSON.parse(
       fs.readFileSync(
@@ -5157,6 +5173,7 @@ async function testOAuthAddressBook(call, servers, store) {
       ),
       'an incremental Microsoft Contacts sync must not read the full list',
     );
+    assert.equal(tokenRequests.length, 1, 'a valid contacts token must be used again');
 
     graphRequests.length = 0;
     global.fetch = async () => jsonResponse({ error: { message: 'No access' } }, 401);

@@ -23,6 +23,12 @@ const STORE_VERSION = 3;
 const CACHE_FILE_PATTERN = /^[A-Za-z0-9_-]+$/;
 const CACHE_NAME_PATTERN = /^[A-Za-z0-9_.-]+$/;
 
+// The last accounts file this process read or wrote, for when the file is locked.
+let lastStore = { path: '', raw: null };
+// A sync can still be running when its account is removed. Its late cache writes
+// must not bring the removed mail back to the disk. Account ids are never reused.
+const removedAccountIds = new Set();
+
 function dataDir() {
   return app.getPath('userData');
 }
@@ -83,12 +89,13 @@ function publicEndpoint(endpoint) {
   return endpointHasPassword(password) ? { ...rest, hasPassword: true } : rest;
 }
 
-function decodeEndpoint(endpoint, label) {
+function decodeEndpoint(endpoint, label, decrypt) {
   if (!endpoint || typeof endpoint !== 'object') return endpoint;
   const { password: secret, hasPassword: _hasPassword, ...rest } = endpoint;
   if (typeof secret === 'string') return { ...rest, ...(secret ? { password: secret } : {}) };
   if (secret && typeof secret === 'object' && typeof secret.value === 'string') {
-    return secret.value ? { ...rest, password: decryptSecret(secret, label) } : rest;
+    const password = secret.value ? decrypt(secret, label) : '';
+    return password ? { ...rest, password } : rest;
   }
   return rest;
 }
@@ -136,23 +143,23 @@ function publicAccount(full) {
   return out;
 }
 
-function decodeAccount(stored) {
+function decodeAccount(stored, decrypt = decryptSecret) {
   const { password: secret, oauth: storedOAuth, ...rest } = stored;
   const auth = rest.auth === 'oauth' ? 'oauth' : 'password';
   const full = {
     ...rest,
     auth,
-    password: secret ? decryptSecret(secret, 'password') : '',
+    password: secret ? decrypt(secret, 'password') : '',
   };
   if (auth !== 'oauth') delete full.provider;
-  full.imap = decodeEndpoint(rest.imap, 'IMAP password');
-  full.smtp = decodeEndpoint(rest.smtp, 'SMTP password');
-  full.caldav = decodeEndpoint(rest.caldav, 'CalDAV password');
-  full.carddav = decodeEndpoint(rest.carddav, 'CardDAV password');
+  full.imap = decodeEndpoint(rest.imap, 'IMAP password', decrypt);
+  full.smtp = decodeEndpoint(rest.smtp, 'SMTP password', decrypt);
+  full.caldav = decodeEndpoint(rest.caldav, 'CalDAV password', decrypt);
+  full.carddav = decodeEndpoint(rest.carddav, 'CardDAV password', decrypt);
   if (storedOAuth && typeof storedOAuth === 'object') {
     full.oauth = { ...storedOAuth };
     if (storedOAuth.refreshToken) {
-      full.oauth.refreshToken = decryptSecret(storedOAuth.refreshToken, 'sign-in token');
+      full.oauth.refreshToken = decrypt(storedOAuth.refreshToken, 'sign-in token');
     } else {
       delete full.oauth.refreshToken;
     }
@@ -203,49 +210,22 @@ function normalizeStoredAccount(account) {
   stored.auth = auth;
   if (auth !== 'oauth') delete stored.provider;
   if (typeof stored.id !== 'string' || !stored.id) stored.id = newAccountId();
-  if (stored.folderRoles !== undefined) {
-    const folderRoles = cleanFolderRoles(stored.folderRoles);
-    if (Object.keys(folderRoles).length > 0) stored.folderRoles = folderRoles;
-    else delete stored.folderRoles;
+  const cleaners = {
+    folderRoles: cleanFolderRoles,
+    syncFolders: cleanSyncFolders,
+    signature: cleanSignature,
+    signatureHtml: cleanSignatureHtml,
+    favoriteFolders: cleanFavoriteFolders,
+    rules: cleanRules,
+    outOfOffice: cleanOutOfOffice,
+  };
+  for (const [key, clean] of Object.entries(cleaners)) {
+    if (stored[key] !== undefined) setOrDelete(stored, key, clean(stored[key]));
   }
-  if (stored.syncFolders !== undefined) {
-    const syncFolders = cleanSyncFolders(stored.syncFolders);
-    if (syncFolders) stored.syncFolders = syncFolders;
-    else delete stored.syncFolders;
-  }
-  if (stored.signature !== undefined) {
-    const signature = cleanSignature(stored.signature);
-    if (signature) stored.signature = signature;
-    else delete stored.signature;
-  }
-  if (stored.signatureHtml !== undefined) {
-    const signatureHtml = cleanSignatureHtml(stored.signatureHtml);
-    if (signatureHtml) stored.signatureHtml = signatureHtml;
-    else delete stored.signatureHtml;
-  }
-  if (stored.signatureFormat !== undefined) {
-    const signatureFormat = cleanSignatureFormat(stored.signatureFormat);
-    if (signatureFormat === 'html' && (stored.signature || stored.signatureHtml)) {
-      stored.signatureFormat = 'html';
-    } else {
-      delete stored.signatureFormat;
-    }
-  }
-  if (stored.favoriteFolders !== undefined) {
-    const favoriteFolders = cleanFavoriteFolders(stored.favoriteFolders);
-    if (favoriteFolders.length > 0) stored.favoriteFolders = favoriteFolders;
-    else delete stored.favoriteFolders;
-  }
-  if (stored.rules !== undefined) {
-    const rules = cleanRules(stored.rules);
-    if (rules.length > 0) stored.rules = rules;
-    else delete stored.rules;
-  }
-  if (stored.outOfOffice !== undefined) {
-    const outOfOffice = cleanOutOfOffice(stored.outOfOffice);
-    if (outOfOffice) stored.outOfOffice = outOfOffice;
-    else delete stored.outOfOffice;
-  }
+  const useHtmlSignature =
+    cleanSignatureFormat(stored.signatureFormat) === 'html' &&
+    Boolean(stored.signature || stored.signatureHtml);
+  setOrDelete(stored, 'signatureFormat', useHtmlSignature ? 'html' : '');
   stored.imap = normalizeStoredEndpoint(stored.imap);
   stored.smtp = normalizeStoredEndpoint(stored.smtp);
   stored.caldav = normalizeStoredEndpoint(stored.caldav, {
@@ -271,11 +251,14 @@ function normalizeStore(parsed) {
 }
 
 function writeStore(data) {
-  writeFileAtomic(accountsPath(), JSON.stringify(data, null, 2), {
+  const filePath = accountsPath();
+  const raw = JSON.stringify(data, null, 2);
+  writeFileAtomic(filePath, raw, {
     encoding: 'utf8',
     mode: 0o600,
     backup: true,
   });
+  lastStore = { path: filePath, raw };
 }
 
 /**
@@ -326,25 +309,57 @@ function parseStoredAccounts(raw) {
   return null;
 }
 
-function readStore() {
-  let raw = null;
+function readBackupStore() {
   try {
-    raw = fs.readFileSync(accountsPath(), 'utf8');
+    return parseStoredAccounts(fs.readFileSync(`${accountsPath()}.bak`, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** Keep a copy of a damaged accounts file before a later save replaces it. */
+function keepDamagedFile(filePath) {
+  try {
+    fs.copyFileSync(filePath, `${filePath}.damaged`, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error.code !== 'EEXIST') {
+      console.warn('Daymail could not keep the damaged accounts file:', error.message);
+    }
+  }
+}
+
+function readStore() {
+  const filePath = accountsPath();
+  let raw = null;
+  let readError = null;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
   } catch (error) {
     if (error.code !== 'ENOENT') {
+      readError = error;
       console.warn('Daymail could not read the accounts file:', error.message);
     }
   }
   const parsed = parseStoredAccounts(raw);
-  if (parsed) return parsed;
+  if (parsed) {
+    lastStore = { path: filePath, raw };
+    return parsed;
+  }
+  if (readError) {
+    // The file is there but locked or not readable. Treating it as empty would
+    // erase every account at the next save.
+    const known = lastStore.path === filePath ? parseStoredAccounts(lastStore.raw) : null;
+    const fallback = known || readBackupStore();
+    if (fallback) return fallback;
+    throw new Error(
+      'Daymail could not read the saved accounts. Another program may be using the file. Try again.',
+    );
+  }
   if (raw !== null) {
     console.warn('Daymail could not read the accounts file. Trying the backup.');
-    try {
-      const backup = parseStoredAccounts(fs.readFileSync(`${accountsPath()}.bak`, 'utf8'));
-      if (backup) return backup;
-    } catch {
-      // No usable backup.
-    }
+    const backup = readBackupStore();
+    if (backup) return backup;
+    keepDamagedFile(filePath);
   }
   return migrateLegacyAccount() || emptyStore();
 }
@@ -370,6 +385,23 @@ function getPublicAccount(id) {
 function getFullAccount(id) {
   const stored = findStored(readStore(), id);
   return stored ? decodeAccount(stored) : null;
+}
+
+/**
+ * Like getFullAccount, but a secret the system key store can no longer unlock
+ * is left empty. The user can then type it again or remove the account.
+ */
+function getEditableAccount(id) {
+  const stored = findStored(readStore(), id);
+  if (!stored) return null;
+  return decodeAccount(stored, (secret, label) => {
+    try {
+      return decryptSecret(secret, label);
+    } catch (error) {
+      console.warn(error.message);
+      return '';
+    }
+  });
 }
 
 function findPublicAccountByEmail(email) {
@@ -424,26 +456,43 @@ function updateAccount(id, account) {
 }
 
 /**
- * Save the folder each standard mail role uses, without clearing the account
- * password, tokens, or current mail cache. The mail service resets its cache
- * when the next sync sees a different folder map.
+ * Change one saved account without clearing its password, tokens, or cache.
+ * `change` edits the copy it receives. `label` names the setting in errors.
  */
-function updateFolderRoles(accountId, folderRoles) {
+function changeStoredAccount(accountId, label, change) {
   const data = readStore();
   const index = data.accounts.findIndex((item) => item.id === accountId);
   if (index < 0) throw new Error('That account is no longer connected.');
   const next = { ...data.accounts[index] };
-  const cleaned = cleanFolderRoles(folderRoles);
-  if (Object.keys(cleaned).length > 0) next.folderRoles = cleaned;
-  else delete next.folderRoles;
+  change(next);
   data.accounts[index] = next;
   try {
     writeStore(data);
   } catch (error) {
-    console.warn('Daymail could not save the mail folder choice:', error.message);
-    throw new Error('Daymail could not save the mail folder choice. Try again.');
+    console.warn(`Daymail could not save ${label}:`, error.message);
+    throw new Error(`Daymail could not save ${label}. Try again.`);
   }
   return publicAccount(next);
+}
+
+/** Set a field, or remove it when the cleaned value is empty. */
+function setOrDelete(target, key, value) {
+  const isEmpty =
+    !value ||
+    (Array.isArray(value) && value.length === 0) ||
+    (typeof value === 'object' && Object.keys(value).length === 0);
+  if (isEmpty) delete target[key];
+  else target[key] = value;
+}
+
+/**
+ * Save the folder each standard mail role uses. The mail service resets its
+ * cache when the next sync sees a different folder map.
+ */
+function updateFolderRoles(accountId, folderRoles) {
+  return changeStoredAccount(accountId, 'the mail folder choice', (next) => {
+    setOrDelete(next, 'folderRoles', cleanFolderRoles(folderRoles));
+  });
 }
 
 /**
@@ -451,100 +500,45 @@ function updateFolderRoles(accountId, folderRoles) {
  * removes the limit so every folder syncs again.
  */
 function updateSyncFolders(accountId, syncFolders) {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const cleaned = cleanSyncFolders(syncFolders);
-  if (cleaned) next.syncFolders = cleaned;
-  else delete next.syncFolders;
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not save the sync folder choice:', error.message);
-    throw new Error('Daymail could not save the sync folder choice. Try again.');
-  }
-  return publicAccount(next);
+  return changeStoredAccount(accountId, 'the sync folder choice', (next) => {
+    setOrDelete(next, 'syncFolders', cleanSyncFolders(syncFolders));
+  });
 }
 
 /**
  * Save the plain-text and HTML signatures for an account. Empty values are
  * removed. The HTML flag chooses which format Daymail adds to messages.
  */
-function updateSignature(accountId, signature, extra = {}) {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const cleaned = cleanSignature(signature);
-  if (cleaned) next.signature = cleaned;
-  else delete next.signature;
-  if (extra && Object.prototype.hasOwnProperty.call(extra, 'signatureHtml')) {
-    const cleanedHtml = cleanSignatureHtml(extra.signatureHtml);
-    if (cleanedHtml) next.signatureHtml = cleanedHtml;
-    else delete next.signatureHtml;
-  }
-  const format = cleanSignatureFormat(
-    extra && extra.signatureFormat !== undefined
-      ? extra.signatureFormat
-      : next.signatureFormat,
-  );
-  if (format === 'html' && (next.signature || next.signatureHtml)) {
-    next.signatureFormat = 'html';
-  } else {
-    delete next.signatureFormat;
-  }
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not save the signature:', error.message);
-    throw new Error('Daymail could not save the signature. Try again.');
-  }
-  return publicAccount(next);
+function updateSignature(accountId, signature, { signatureHtml, signatureFormat } = {}) {
+  return changeStoredAccount(accountId, 'the signature', (next) => {
+    setOrDelete(next, 'signature', cleanSignature(signature));
+    if (signatureHtml !== undefined) {
+      setOrDelete(next, 'signatureHtml', cleanSignatureHtml(signatureHtml));
+    }
+    const format = cleanSignatureFormat(
+      signatureFormat !== undefined ? signatureFormat : next.signatureFormat,
+    );
+    const useHtml = format === 'html' && Boolean(next.signature || next.signatureHtml);
+    setOrDelete(next, 'signatureFormat', useHtml ? 'html' : '');
+  });
 }
 
 /**
  * Save the folder ids shown in the favourites list at the top of the sidebar.
  */
 function updateFavoriteFolders(accountId, favoriteFolders) {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const cleaned = cleanFavoriteFolders(favoriteFolders);
-  if (cleaned.length > 0) next.favoriteFolders = cleaned;
-  else delete next.favoriteFolders;
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not save the favourite folders:', error.message);
-    throw new Error('Daymail could not save the favourite folders. Try again.');
-  }
-  return publicAccount(next);
+  return changeStoredAccount(accountId, 'the favourite folders', (next) => {
+    setOrDelete(next, 'favoriteFolders', cleanFavoriteFolders(favoriteFolders));
+  });
 }
 
 /**
  * Save the email rules for an account. An empty list removes all rules.
  */
 function updateRules(accountId, rules) {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const cleaned = cleanRules(rules);
-  if (cleaned.length > 0) next.rules = cleaned;
-  else delete next.rules;
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not save the email rules:', error.message);
-    throw new Error('Daymail could not save the email rules. Try again.');
-  }
-  return publicAccount(next);
+  return changeStoredAccount(accountId, 'the email rules', (next) => {
+    setOrDelete(next, 'rules', cleanRules(rules));
+  });
 }
 
 /**
@@ -552,21 +546,9 @@ function updateRules(accountId, rules) {
  * settings remove the saved value.
  */
 function updateOutOfOffice(accountId, outOfOffice) {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const cleaned = cleanOutOfOffice(outOfOffice);
-  if (cleaned) next.outOfOffice = cleaned;
-  else delete next.outOfOffice;
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not save the out-of-office settings:', error.message);
-    throw new Error('Daymail could not save the out-of-office settings. Try again.');
-  }
-  return publicAccount(next);
+  return changeStoredAccount(accountId, 'the out-of-office settings', (next) => {
+    setOrDelete(next, 'outOfOffice', cleanOutOfOffice(outOfOffice));
+  });
 }
 
 /**
@@ -587,6 +569,7 @@ function removeAccount(id) {
     console.warn('Daymail could not update the accounts file:', error.message);
     throw new Error('Daymail could not remove the account. Try again.');
   }
+  removedAccountIds.add(target.id);
   clearCache(target.id);
 }
 
@@ -636,19 +619,6 @@ function readCache(accountId, name, fallback) {
   }
 }
 
-function writeCache(accountId, name, value) {
-  const dir = cacheDirFor(accountId);
-  if (!dir) return;
-  try {
-    writeFileAtomic(path.join(dir, name), JSON.stringify(value), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch (error) {
-    console.warn('Daymail could not save its cache:', error.message);
-  }
-}
-
 function cacheRelativePath(name) {
   if (typeof name !== 'string' || !name) return null;
   const parts = name.split('/');
@@ -670,18 +640,8 @@ async function readCacheAsync(accountId, name, fallback) {
   }
 }
 
-async function writeCacheAsync(accountId, name, value) {
-  const dir = cacheDirFor(accountId);
-  const relative = cacheRelativePath(name);
-  if (!dir || !relative) return;
-  try {
-    await writeFileAtomicAsync(path.join(dir, relative), JSON.stringify(value), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch (error) {
-    console.warn('Daymail could not save its cache:', error.message);
-  }
+function writeCacheAsync(accountId, name, value) {
+  return writeCacheFile(accountId, name, JSON.stringify(value));
 }
 
 async function readCacheFile(accountId, name, fallback) {
@@ -698,12 +658,14 @@ async function readCacheFile(accountId, name, fallback) {
 async function writeCacheFile(accountId, name, data) {
   const dir = cacheDirFor(accountId);
   const relative = cacheRelativePath(name);
-  if (!dir || !relative) return;
+  if (!dir || !relative || removedAccountIds.has(accountId)) return;
   try {
     await writeFileAtomicAsync(path.join(dir, relative), data, {
       encoding: 'utf8',
       mode: 0o600,
     });
+    // The account can be removed while the file is being written.
+    if (removedAccountIds.has(accountId)) clearCache(accountId);
   } catch (error) {
     console.warn('Daymail could not save its cache:', error.message);
   }
@@ -762,56 +724,29 @@ function remapFolderId(id, oldPath, newPath, delimiter) {
  * after a custom folder is renamed or moved on the mail server.
  */
 function updateFolderReferences(accountId, oldPath, newPath, delimiter = '/') {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  if (Array.isArray(next.favoriteFolders)) {
-    const mapped = [];
-    for (const id of next.favoriteFolders) {
-      const value = remapFolderId(id, oldPath, newPath, delimiter);
-      if (!mapped.includes(value)) mapped.push(value);
+  const remapId = (id) => remapFolderId(id, oldPath, newPath, delimiter);
+  const remapIds = (ids) => [...new Set(ids.map(remapId))];
+  return changeStoredAccount(accountId, 'the folder links', (next) => {
+    if (Array.isArray(next.favoriteFolders)) {
+      setOrDelete(next, 'favoriteFolders', cleanFavoriteFolders(remapIds(next.favoriteFolders)));
     }
-    const cleaned = cleanFavoriteFolders(mapped);
-    if (cleaned.length > 0) next.favoriteFolders = cleaned;
-    else delete next.favoriteFolders;
-  }
-  if (Array.isArray(next.syncFolders)) {
-    const mapped = [];
-    for (const id of next.syncFolders) {
-      const value = remapFolderId(id, oldPath, newPath, delimiter);
-      if (!mapped.includes(value)) mapped.push(value);
+    if (Array.isArray(next.syncFolders)) {
+      setOrDelete(next, 'syncFolders', cleanSyncFolders(remapIds(next.syncFolders)));
     }
-    const cleaned = cleanSyncFolders(mapped);
-    if (cleaned) next.syncFolders = cleaned;
-    else delete next.syncFolders;
-  }
-  if (Array.isArray(next.rules)) {
-    const mapped = next.rules.map((rule) => ({
-      ...rule,
-      target: remapFolderId(rule.target, oldPath, newPath, delimiter),
-    }));
-    const cleaned = cleanRules(mapped);
-    if (cleaned.length > 0) next.rules = cleaned;
-    else delete next.rules;
-  }
-  if (next.folderRoles && typeof next.folderRoles === 'object') {
-    const mapped = {};
-    for (const [role, value] of Object.entries(next.folderRoles)) {
-      mapped[role] = remapFolderPath(value, oldPath, newPath, delimiter);
+    if (Array.isArray(next.rules)) {
+      const rules = next.rules.map((rule) => ({ ...rule, target: remapId(rule.target) }));
+      setOrDelete(next, 'rules', cleanRules(rules));
     }
-    const cleaned = cleanFolderRoles(mapped);
-    if (Object.keys(cleaned).length > 0) next.folderRoles = cleaned;
-    else delete next.folderRoles;
-  }
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not update the saved folder links:', error.message);
-    throw new Error('Daymail could not update the saved folder links. Try again.');
-  }
-  return publicAccount(next);
+    if (next.folderRoles && typeof next.folderRoles === 'object') {
+      const roles = Object.fromEntries(
+        Object.entries(next.folderRoles).map(([role, value]) => [
+          role,
+          remapFolderPath(value, oldPath, newPath, delimiter),
+        ]),
+      );
+      setOrDelete(next, 'folderRoles', cleanFolderRoles(roles));
+    }
+  });
 }
 
 function folderReferenceIsWithin(id, folderPath, delimiter) {
@@ -827,44 +762,24 @@ function folderReferenceIsWithin(id, folderPath, delimiter) {
  * that point at a custom folder after the folder is deleted.
  */
 function removeFolderReferences(accountId, folderPath, delimiter = '/') {
-  const data = readStore();
-  const index = data.accounts.findIndex((item) => item.id === accountId);
-  if (index < 0) throw new Error('That account is no longer connected.');
-  const next = { ...data.accounts[index] };
-  const isRemoved = (id) => folderReferenceIsWithin(id, folderPath, delimiter);
-  if (Array.isArray(next.favoriteFolders)) {
-    const cleaned = cleanFavoriteFolders(next.favoriteFolders.filter((id) => !isRemoved(id)));
-    if (cleaned.length > 0) next.favoriteFolders = cleaned;
-    else delete next.favoriteFolders;
-  }
-  if (Array.isArray(next.syncFolders)) {
-    const cleaned = cleanSyncFolders(next.syncFolders.filter((id) => !isRemoved(id)));
-    if (cleaned) next.syncFolders = cleaned;
-    else delete next.syncFolders;
-  }
-  if (Array.isArray(next.rules)) {
-    const cleaned = cleanRules(next.rules.filter((rule) => !isRemoved(rule && rule.target)));
-    if (cleaned.length > 0) next.rules = cleaned;
-    else delete next.rules;
-  }
-  if (next.folderRoles && typeof next.folderRoles === 'object') {
-    const remaining = {};
-    for (const [role, value] of Object.entries(next.folderRoles)) {
-      if (isRemoved(`box:${value}`)) continue;
-      remaining[role] = value;
+  const isKept = (id) => !folderReferenceIsWithin(id, folderPath, delimiter);
+  return changeStoredAccount(accountId, 'the folder links', (next) => {
+    if (Array.isArray(next.favoriteFolders)) {
+      setOrDelete(next, 'favoriteFolders', cleanFavoriteFolders(next.favoriteFolders.filter(isKept)));
     }
-    const cleaned = cleanFolderRoles(remaining);
-    if (Object.keys(cleaned).length > 0) next.folderRoles = cleaned;
-    else delete next.folderRoles;
-  }
-  data.accounts[index] = next;
-  try {
-    writeStore(data);
-  } catch (error) {
-    console.warn('Daymail could not update the saved folder links:', error.message);
-    throw new Error('Daymail could not update the saved folder links. Try again.');
-  }
-  return publicAccount(next);
+    if (Array.isArray(next.syncFolders)) {
+      setOrDelete(next, 'syncFolders', cleanSyncFolders(next.syncFolders.filter(isKept)));
+    }
+    if (Array.isArray(next.rules)) {
+      setOrDelete(next, 'rules', cleanRules(next.rules.filter((rule) => isKept(rule && rule.target))));
+    }
+    if (next.folderRoles && typeof next.folderRoles === 'object') {
+      const roles = Object.fromEntries(
+        Object.entries(next.folderRoles).filter(([, value]) => isKept(`box:${value}`)),
+      );
+      setOrDelete(next, 'folderRoles', cleanFolderRoles(roles));
+    }
+  });
 }
 
 module.exports = {
@@ -872,6 +787,7 @@ module.exports = {
   getActiveId,
   getPublicAccount,
   getFullAccount,
+  getEditableAccount,
   findPublicAccountByEmail,
   setActiveAccount,
   addAccount,
@@ -889,7 +805,6 @@ module.exports = {
   encryptSecret,
   decryptSecret,
   readCache,
-  writeCache,
   readCacheAsync,
   writeCacheAsync,
   readCacheFile,

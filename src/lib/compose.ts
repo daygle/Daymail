@@ -1,8 +1,8 @@
-import type { ComposeBaseline, ComposePayload, ComposeState } from '../types';
-import { htmlToText, parseAddressList } from './utils';
+import type { Attachment, ComposeBaseline, ComposePayload, ComposeState } from '../types';
+import { htmlToText, parseAddressList, readFileAsDataUrl, uid } from './utils';
 
-export const MAX_FILE_BYTES = 1024 * 1024;
-export const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
+const MAX_FILE_BYTES = 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
 
 export function composeBaseline(compose: ComposeState): ComposeBaseline {
   return {
@@ -58,4 +58,55 @@ export function composePayload(compose: ComposeState, accountId?: string): Compo
     html: compose.body,
     attachments: compose.attachments,
   };
+}
+
+/** Check the recipients. Returns a short label for them, or an error to show. */
+export function checkRecipients(compose: ComposeState): { label: string; error: string | null } {
+  const fields = [compose.to, compose.cc, compose.bcc].map(parseAddressList);
+  if (fields.some((field) => field.invalid.length > 0)) {
+    return {
+      label: '',
+      error: 'Check the email addresses. Use commas to separate people.',
+    };
+  }
+  const recipients = fields.flatMap((field) => field.contacts);
+  if (recipients.length === 0) {
+    return { label: '', error: 'Add at least one recipient before sending.' };
+  }
+  const first = recipients[0].name || recipients[0].email;
+  const others = recipients.length - 1;
+  return { label: others > 0 ? `${first} and ${others} more` : first, error: null };
+}
+
+/** Read files for a message. Files over the size limits are left out and reported. */
+export async function readAttachments(
+  files: FileList | File[],
+  existing: Attachment[],
+): Promise<{ added: Attachment[]; problems: string[] }> {
+  let totalSize = existing.reduce((sum, item) => sum + item.size, 0);
+  const added: Attachment[] = [];
+  const problems: string[] = [];
+  for (const file of Array.from(files)) {
+    if (file.size > MAX_FILE_BYTES) {
+      problems.push(`${file.name} is too large. Files are limited to 1 MB each.`);
+      continue;
+    }
+    if (totalSize + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+      problems.push('Attachments are limited to 2.5 MB total.');
+      break;
+    }
+    try {
+      added.push({
+        id: uid('att'),
+        name: file.name,
+        size: file.size,
+        mime: file.type || 'application/octet-stream',
+        dataUrl: await readFileAsDataUrl(file),
+      });
+      totalSize += file.size;
+    } catch {
+      problems.push(`Could not attach ${file.name}.`);
+    }
+  }
+  return { added, problems };
 }

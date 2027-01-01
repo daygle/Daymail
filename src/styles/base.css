@@ -1,17 +1,9 @@
 :root {
   --font-sans: 'Manrope Variable', 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif;
-
-  --ink-950: #111521;
-  --ink-900: #161b2a;
-  --ink-800: #1c2334;
-  --ink-700: #2a3247;
   --sidebar-text: #abb4ca;
-  --sidebar-muted: #7c86a0;
 
   --paper: #f3f1ec;
-  --paper-deep: #ebe8e1;
   --surface: #ffffff;
-  --surface-soft: #faf8f4;
   --line: #e7e3da;
   --line-soft: #efebe4;
 
@@ -19,12 +11,7 @@
   --text-soft: #4d5568;
   --muted: #7a8192;
   --muted-2: #9aa0ae;
-
-  --blue: #4f7df3;
-  --teal: #1f9d8b;
   --gold: #d99a2b;
-  --violet: #8b5cf6;
-  --rose: #e2557b;
 
   --success: #1e9b7a;
   --danger: #d84a45;

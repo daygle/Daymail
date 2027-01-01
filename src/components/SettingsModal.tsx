@@ -61,11 +61,11 @@ import {
 import { COMPOSE_BUTTON_CHOICES, MAIL_VIEW_BUTTON_CHOICES } from '../data/buttons';
 import {
   cx,
-  escapeHtml,
   formatFullDate,
   htmlToText,
   sanitizeSignatureHtml,
   signatureToHtml,
+  textToHtml,
 } from '../lib/utils';
 
 interface SettingsModalProps {
@@ -160,11 +160,7 @@ type SignatureLike =
       signatureFormat?: SignatureFormat;
     };
 
-function normalizeSignature(value?: string): string {
-  return typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
-}
-
-function normalizeSignatureHtml(value?: string): string {
+function normalizeText(value?: string): string {
   return typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
 }
 
@@ -174,8 +170,8 @@ function normalizeSignatureDraft(value?: SignatureLike): SignatureDraft {
   const html = value ? ('html' in value ? value.html : value.signatureHtml) : '';
   return {
     format: format === 'html' ? 'html' : 'text',
-    text: normalizeSignature(text),
-    html: normalizeSignatureHtml(html),
+    text: normalizeText(text),
+    html: normalizeText(html),
   };
 }
 
@@ -183,22 +179,13 @@ function signatureDraftEqual(a?: SignatureLike, b?: SignatureLike): boolean {
   return JSON.stringify(normalizeSignatureDraft(a)) === JSON.stringify(normalizeSignatureDraft(b));
 }
 
-function plainTextToHtml(text: string): string {
-  const clean = normalizeSignature(text);
-  if (!clean) return '';
-  return clean
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
 function normalizeOutOfOffice(value?: OutOfOfficeSettings): OutOfOfficeSettings {
   return {
     enabled: Boolean(value?.enabled),
     subject: typeof value?.subject === 'string' ? value.subject.trim() : '',
     format: value?.format === 'html' ? 'html' : 'text',
-    message: normalizeSignature(value?.message),
-    messageHtml: normalizeSignatureHtml(value?.messageHtml),
+    message: normalizeText(value?.message),
+    messageHtml: normalizeText(value?.messageHtml),
     startDate: typeof value?.startDate === 'string' ? value.startDate : '',
     endDate: typeof value?.endDate === 'string' ? value.endDate : '',
   };
@@ -798,7 +785,7 @@ export function SettingsModal({
       const current = previous[accountId] ?? normalizeSignatureDraft(account);
       const next: SignatureDraft = { ...current, format };
       if (format === 'html' && !next.html && next.text) {
-        next.html = plainTextToHtml(next.text);
+        next.html = textToHtml(next.text);
       } else if (format === 'text' && !next.text && next.html) {
         next.text = htmlToText(sanitizeSignatureHtml(next.html)).trim();
       }
@@ -829,7 +816,7 @@ export function SettingsModal({
       if ((current.format === 'html' ? 'html' : 'text') === format) return previous;
       const next: OutOfOfficeSettings = { ...current, format };
       if (format === 'html') {
-        next.messageHtml = plainTextToHtml(next.message);
+        next.messageHtml = textToHtml(next.message);
       } else {
         next.message = htmlToText(sanitizeSignatureHtml(next.messageHtml)).trim();
       }

@@ -1,8 +1,7 @@
 'use strict';
 
-const { Notification } = require('electron');
+const { cleanLine, showNotification } = require('./notifications.cjs');
 
-const activeNotifications = new Set();
 const MONTH_NAMES = [
   'Jan',
   'Feb',
@@ -32,20 +31,6 @@ const MONTHS_FULL = [
   'December',
 ];
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DATE_FORMATS = [
-  'mdy-abbr',
-  'mdy-full',
-  'mdy-slash',
-  'mdy-nopad',
-  'mdy-short',
-  'dmy-abbr',
-  'dmy-full',
-  'dmy-slash',
-  'dmy-nopad',
-  'dmy-short',
-  'ymd-dash',
-  'ymd-slash',
-];
 const TIME_FORMATS = ['12h', '12h-pad', '24h', '24h-nopad'];
 const DATE_FORMAT_PATTERNS = {
   'mdy-abbr': 'MMM d, yyyy',
@@ -61,14 +46,6 @@ const DATE_FORMAT_PATTERNS = {
   'ymd-dash': 'yyyy-MM-dd',
   'ymd-slash': 'yyyy/MM/dd',
 };
-
-function cleanLine(value, maxLength) {
-  return String(value == null ? '' : value)
-    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLength);
-}
 
 function pad(value) {
   return String(value).padStart(2, '0');
@@ -135,7 +112,7 @@ function describeWhen(event, date, nowMs, options) {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const eventStart = new Date(date.year, date.month - 1, date.day).getTime();
   const dayOffset = Math.round((eventStart - todayStart) / 86400000);
-  const dateFormat = DATE_FORMATS.includes(options.dateFormat) ? options.dateFormat : '';
+  const dateFormat = Object.hasOwn(DATE_FORMAT_PATTERNS, options.dateFormat || '') ? options.dateFormat : '';
   const timeFormat = TIME_FORMATS.includes(options.timeFormat) ? options.timeFormat : '24h';
   let dateLabel;
   if (dateFormat) {
@@ -176,41 +153,11 @@ function formatCalendarNotification(account, event, options = {}) {
 }
 
 function showCalendarNotification(account, event, options = {}) {
-  const formatted = formatCalendarNotification(account, event, options);
-  if (!formatted) return false;
-  const NotificationClass = options.NotificationClass || Notification;
-  if (!NotificationClass) return false;
-  if (
-    typeof NotificationClass.isSupported === 'function' &&
-    !NotificationClass.isSupported()
-  ) {
-    return false;
-  }
-  let notification = null;
-  try {
-    notification = new NotificationClass({
-      title: formatted.title,
-      body: formatted.body,
-      ...(options.icon ? { icon: options.icon } : {}),
-    });
-    notification.on('click', () => {
-      if (typeof options.onClick === 'function') options.onClick();
-    });
-    notification.on('close', () => {
-      activeNotifications.delete(notification);
-    });
-    notification.on('failed', (_event, error) => {
-      activeNotifications.delete(notification);
-      console.warn('Daymail could not show a calendar reminder:', error);
-    });
-    activeNotifications.add(notification);
-    notification.show();
-    return true;
-  } catch (error) {
-    if (notification) activeNotifications.delete(notification);
-    console.warn('Daymail could not show a calendar reminder:', error && error.message);
-    return false;
-  }
+  return showNotification(
+    formatCalendarNotification(account, event, options),
+    'calendar reminder',
+    options,
+  );
 }
 
 module.exports = { formatCalendarNotification, showCalendarNotification };

@@ -67,7 +67,6 @@ contextBridge.exposeInMainWorld('daymail', {
     cached: (accountId) => invoke('mail:cached', accountId ? { accountId } : undefined),
     getBody: (payload) => invoke('mail:get-body', payload),
     sync: (accountId) => invoke('mail:sync', accountId ? { accountId } : undefined),
-    loadOlder: (payload) => invoke('mail:load-older', payload),
     search: (payload) => invoke('mail:search', payload),
     setFlags: (payload) => invoke('mail:set-flags', payload),
     createFolder: (payload) => invoke('mail:create-folder', payload),

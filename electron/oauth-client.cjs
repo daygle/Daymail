@@ -8,8 +8,19 @@
 
 const crypto = require('node:crypto');
 const http = require('node:http');
+const { escapeHtml } = require('./html-text.cjs');
 
 const PROVIDER_IDS = ['google', 'microsoft'];
+
+const MICROSOFT_MAIL_SCOPES = [
+  'offline_access',
+  'openid',
+  'profile',
+  'email',
+  'https://outlook.office.com/IMAP.AccessAsUser.All',
+  'https://outlook.office.com/SMTP.Send',
+];
+const MICROSOFT_CONTACTS_SCOPE = 'https://graph.microsoft.com/Contacts.Read';
 
 /**
  * Provider endpoints, scopes, and server presets. Client IDs come from the
@@ -56,15 +67,13 @@ function providerDefinition(provider, env = process.env) {
       authUrl: `${base}/authorize`,
       tokenUrl: `${base}/token`,
       revokeUrl: '',
-      scopes: [
-        'offline_access',
-        'openid',
-        'profile',
-        'email',
-        'https://outlook.office.com/IMAP.AccessAsUser.All',
-        'https://outlook.office.com/SMTP.Send',
-        'https://graph.microsoft.com/Contacts.Read',
-      ],
+      scopes: [...MICROSOFT_MAIL_SCOPES, MICROSOFT_CONTACTS_SCOPE],
+      // The user approves every scope at once, but a Microsoft access token works
+      // for one service only, so mail and contacts each ask for their own token.
+      tokenScopes: {
+        mail: MICROSOFT_MAIL_SCOPES,
+        contacts: ['offline_access', MICROSOFT_CONTACTS_SCOPE],
+      },
       needsSecret: false,
       loopbackHost: 'localhost',
       extraAuthParams: { response_mode: 'query', prompt: 'select_account' },
@@ -193,10 +202,18 @@ async function exchangeAuthorizationCode({
     code_verifier: codeVerifier,
   };
   if (clientSecret) params.client_secret = clientSecret;
+  if (def.tokenScopes) params.scope = def.tokenScopes.mail.join(' ');
   return requestTokens(def, params, fetchImpl);
 }
 
-async function refreshAccessToken({ provider, refreshToken, clientId, clientSecret, fetchImpl }) {
+async function refreshAccessToken({
+  provider,
+  refreshToken,
+  clientId,
+  clientSecret,
+  resource = 'mail',
+  fetchImpl,
+}) {
   const def = asDefinition(provider);
   if (!refreshToken) {
     throw new Error(
@@ -209,6 +226,7 @@ async function refreshAccessToken({ provider, refreshToken, clientId, clientSecr
     client_id: clientId,
   };
   if (clientSecret) params.client_secret = clientSecret;
+  if (def.tokenScopes) params.scope = def.tokenScopes[resource].join(' ');
   try {
     return await requestTokens(def, params, fetchImpl);
   } catch (error) {
@@ -379,15 +397,6 @@ function profileFromClaims(claims) {
   return { email, name: String(raw.name || '').trim() };
 }
 
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 function page(title, message) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -418,6 +427,7 @@ function createLoopbackFlow({
   let server = null;
   let timer = null;
   let settled = false;
+  let codeReceived = false;
   let resolveFlow;
   let rejectFlow;
 
@@ -480,7 +490,12 @@ function createLoopbackFlow({
     }
     if (returnedState !== state) {
       respond(400, 'Sign-in blocked', 'The sign-in response did not match this request. Return to Daymail and try again.');
-      finish(new Error('The sign-in response did not match this request. Try again.'));
+      // Any web page can send a request to this port. Only the browser response
+      // that carries the right state may end the sign-in.
+      return;
+    }
+    if (codeReceived) {
+      respond(200, 'Sign-in received', 'You can close this window and return to Daymail.');
       return;
     }
     if (error) {
@@ -489,6 +504,7 @@ function createLoopbackFlow({
       finish(new Error(text));
       return;
     }
+    codeReceived = true;
     try {
       const tokens = await exchangeAuthorizationCode({
         provider: def,
@@ -557,13 +573,8 @@ function createLoopbackFlow({
 module.exports = {
   PROVIDER_IDS,
   providerDefinition,
-  createPkcePair,
   buildAuthorizationUrl,
-  exchangeAuthorizationCode,
   refreshAccessToken,
   revokeToken,
-  decodeIdToken,
-  verifyIdToken,
-  profileFromClaims,
   createLoopbackFlow,
 };

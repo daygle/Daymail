@@ -31,7 +31,6 @@ export interface Email {
   timestamp: string;
   read: boolean;
   starred: boolean;
-  labels: string[];
   attachments: Attachment[];
 }
 
@@ -248,7 +247,6 @@ export interface AccountTestResult {
 export interface MailSyncResult {
   folders: FolderMeta[];
   emails: Email[];
-  hasOlder?: Record<string, boolean>;
   matchedIds?: string[];
 }
 

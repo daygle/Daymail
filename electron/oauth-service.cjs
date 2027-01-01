@@ -11,8 +11,10 @@ const { describeError } = require('./errors.cjs');
 const APPS_FILE = 'oauth-apps.json';
 
 let activeFlow = null;
-// One pending refresh per account, keyed by account so two accounts never share a token.
+// One pending refresh per account and service, so two accounts never share a token.
 const refreshInFlight = new Map();
+// Microsoft Graph tokens for contacts. The saved access token is the mail token.
+const contactsTokens = new Map();
 
 function appsPath() {
   return path.join(app.getPath('userData'), APPS_FILE);
@@ -109,22 +111,11 @@ function saveApp(payload) {
 }
 
 /**
- * Return a usable access token for an OAuth account. Refresh when the token is
- * near expiry and save the new tokens (Microsoft can rotate the refresh token).
+ * Refresh the tokens of an account for one service and save a changed refresh
+ * token. Requests that arrive together share one refresh.
  */
-async function getAccessToken(account) {
-  if (!account || account.auth !== 'oauth' || !account.provider) {
-    throw new Error('This account uses password sign-in.');
-  }
-  const def = oauthClient.providerDefinition(account.provider);
+async function refreshTokens(account, def, resource) {
   const oauth = account.oauth || {};
-  if (
-    oauth.accessToken &&
-    typeof oauth.expiresAt === 'number' &&
-    oauth.expiresAt - 120000 > Date.now()
-  ) {
-    return oauth.accessToken;
-  }
   if (!oauth.refreshToken) {
     throw new Error(
       `${def.label} sign-in has expired or was revoked. Open Account settings and sign in again.`,
@@ -136,7 +127,8 @@ async function getAccessToken(account) {
       `Add the ${def.label} app client ID${def.needsSecret ? ' and client secret' : ''} in Account settings, then sign in again.`,
     );
   }
-  const refreshKey = account.id || `${account.provider}:${account.email || ''}`;
+  const accountKey = account.id || `${account.provider}:${account.email || ''}`;
+  const refreshKey = `${accountKey}\u0000${resource}`;
   let pending = refreshInFlight.get(refreshKey);
   if (!pending) {
     pending = oauthClient
@@ -145,6 +137,7 @@ async function getAccessToken(account) {
         refreshToken: oauth.refreshToken,
         clientId: appCreds.clientId,
         clientSecret: appCreds.clientSecret,
+        resource,
       })
       .finally(() => {
         if (refreshInFlight.get(refreshKey) === pending) refreshInFlight.delete(refreshKey);
@@ -152,14 +145,47 @@ async function getAccessToken(account) {
     refreshInFlight.set(refreshKey, pending);
   }
   const tokens = await pending;
-  const next = {
-    accessToken: tokens.accessToken,
-    refreshToken: tokens.refreshToken || oauth.refreshToken,
-    expiresAt: tokens.expiresAt,
-  };
-  if (account.oauth) Object.assign(account.oauth, next);
+  return { ...tokens, refreshToken: tokens.refreshToken || oauth.refreshToken };
+}
+
+function isFresh(token) {
+  return Boolean(
+    token &&
+      token.accessToken &&
+      typeof token.expiresAt === 'number' &&
+      token.expiresAt - 120000 > Date.now(),
+  );
+}
+
+/**
+ * Return a usable access token for an OAuth account. Refresh when the token is
+ * near expiry and save the new tokens (Microsoft can rotate the refresh token).
+ * Use the `contacts` resource for the address book: Microsoft needs a separate
+ * token for it, while a Google token covers every service.
+ */
+async function getAccessToken(account, resource = 'mail') {
+  if (!account || account.auth !== 'oauth' || !account.provider) {
+    throw new Error('This account uses password sign-in.');
+  }
+  const def = oauthClient.providerDefinition(account.provider);
+  if (resource === 'contacts' && def.tokenScopes) {
+    const saved = contactsTokens.get(account.id);
+    // A new sign-in changes the refresh token and makes this token outdated.
+    const current =
+      saved && account.oauth && saved.refreshToken === account.oauth.refreshToken ? saved : null;
+    if (isFresh(current)) return current.accessToken;
+    const tokens = await refreshTokens(account, def, 'contacts');
+    contactsTokens.set(account.id, tokens);
+    Object.assign(account.oauth, { refreshToken: tokens.refreshToken });
+    store.updateOAuthTokens(account.id, { refreshToken: tokens.refreshToken });
+    return tokens.accessToken;
+  }
+  if (isFresh(account.oauth)) return account.oauth.accessToken;
+  const { accessToken, refreshToken, expiresAt } = await refreshTokens(account, def, 'mail');
+  const next = { accessToken, refreshToken, expiresAt };
+  Object.assign(account.oauth, next);
   store.updateOAuthTokens(account.id, next);
-  return next.accessToken;
+  return accessToken;
 }
 
 function friendlyConnectionError(error, service) {

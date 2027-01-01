@@ -223,17 +223,10 @@ async function loadReminderEntries(accounts) {
 
 module.exports = {
   REMINDER_CHECK_INTERVAL_MS,
-  REMINDER_GRACE_MS,
-  ALL_DAY_REMINDER_HOUR,
-  MAX_REMINDER_MINUTES,
-  MAX_TRACKED_KEYS,
-  REMINDER_STATE_FILE,
-  eventStartMs,
   reminderAtMs,
   reminderKey,
   collectDueReminders,
   loadReminderEntries,
   loadShownReminderKeys,
-  saveShownReminderKeys,
   appendShownReminderKeys,
 };

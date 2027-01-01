@@ -185,13 +185,11 @@ export function Sidebar({
     };
   }, []);
 
-  const folderDropKey = (targetAccountId: string, target: FolderId) =>
-    `${targetAccountId}:${target}`;
-  const expandKey = (targetAccountId: string, target: FolderId) =>
+  const folderKey = (targetAccountId: string, target: FolderId) =>
     `${targetAccountId}:${target}`;
   const toggleFolderExpanded = (targetAccountId: string, target: FolderId) => {
     setExpandedFolders((previous) => {
-      const key = expandKey(targetAccountId, target);
+      const key = folderKey(targetAccountId, target);
       const next = new Set(previous);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -209,7 +207,7 @@ export function Sidebar({
       const seen = new Set<string>();
       while (current && current.parent && !seen.has(current.parent)) {
         seen.add(current.parent);
-        const key = expandKey(accountId, current.parent);
+        const key = folderKey(accountId, current.parent);
         if (!next.has(key)) {
           next.add(key);
           changed = true;
@@ -228,7 +226,7 @@ export function Sidebar({
     if (target === 'starred' || !hasMailDrag(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
-    const key = folderDropKey(targetAccountId, target);
+    const key = folderKey(targetAccountId, target);
     if (folderDropTarget !== key) setFolderDropTarget(key);
   };
 
@@ -348,7 +346,7 @@ export function Sidebar({
   const expandFolderParent = (parentId: FolderId | null) => {
     if (!parentId) return;
     setExpandedFolders((previous) => {
-      const key = expandKey(accountId, parentId);
+      const key = folderKey(accountId, parentId);
       if (previous.has(key)) return previous;
       const next = new Set(previous);
       next.add(key);
@@ -389,9 +387,9 @@ export function Sidebar({
     return nodes.map(({ folder: item, children }) => {
       const Icon = folderIcon(item.id);
       const active = !options.other && view === 'mail' && folder === item.id;
-      const key = folderDropKey(targetAccountId, item.id);
+      const key = folderKey(targetAccountId, item.id);
       const expandable = children.length > 0;
-      const expanded = expandable && expandedFolders.has(expandKey(targetAccountId, item.id));
+      const expanded = expandable && expandedFolders.has(folderKey(targetAccountId, item.id));
       const displayName = item.name || item.label;
       const count =
         options.other && !showFolderCounts

@@ -12,15 +12,6 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
-export function labelSlug(label: string): string {
-  return (
-    label
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'general'
-  );
-}
-
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -243,6 +234,10 @@ export function formatFullDate(
   return `${formatDate(date, dateFormat)} at ${formatClockTime(date, timeFormat)}`;
 }
 
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -250,6 +245,17 @@ export function escapeHtml(value: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/** Turn plain text into paragraphs. Single line breaks stay inside a paragraph. */
+export function textToHtml(text: string, className = ''): string {
+  const clean = text.replace(/\r\n?/g, '\n').trim();
+  if (!clean) return '';
+  const open = className ? `<p class="${className}">` : '<p>';
+  return clean
+    .split(/\n{2,}/)
+    .map((paragraph) => `${open}${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
+    .join('');
 }
 
 export function htmlToText(html: string): string {
@@ -262,25 +268,40 @@ export function htmlToText(html: string): string {
   return (doc.body.textContent || '').replace(/\u00a0/g, ' ');
 }
 
+const FORBIDDEN_TAGS = [
+  'style',
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'form',
+  'input',
+  'button',
+  'textarea',
+  'select',
+  'option',
+  'link',
+  'meta',
+  'base',
+];
+
+/** Open web and mail links outside the app, and turn off every other link. */
+function secureLinks(doc: Document): void {
+  doc.querySelectorAll('a').forEach((anchor) => {
+    const href = anchor.getAttribute('href') || '';
+    if (/^(https?:|mailto:)/i.test(href)) {
+      anchor.setAttribute('target', '_blank');
+      anchor.setAttribute('rel', 'noopener noreferrer nofollow');
+    } else {
+      anchor.removeAttribute('href');
+    }
+  });
+}
+
 export function sanitizeSignatureHtml(html: string): string {
   const clean = DOMPurify.sanitize(html || '', {
     ADD_ATTR: ['target'],
-    FORBID_TAGS: [
-      'style',
-      'script',
-      'iframe',
-      'object',
-      'embed',
-      'form',
-      'input',
-      'button',
-      'textarea',
-      'select',
-      'option',
-      'link',
-      'meta',
-      'base',
-    ],
+    FORBID_TAGS: FORBIDDEN_TAGS,
     FORBID_ATTR: ['onerror', 'onload', 'onclick'],
   });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
@@ -294,15 +315,7 @@ export function sanitizeSignatureHtml(html: string): string {
       element.removeAttribute('style');
     }
   });
-  doc.querySelectorAll('a').forEach((anchor) => {
-    const href = anchor.getAttribute('href') || '';
-    if (/^(https?:|mailto:)/i.test(href)) {
-      anchor.setAttribute('target', '_blank');
-      anchor.setAttribute('rel', 'noopener noreferrer nofollow');
-    } else {
-      anchor.removeAttribute('href');
-    }
-  });
+  secureLinks(doc);
   return doc.body.innerHTML;
 }
 
@@ -315,113 +328,120 @@ export function signatureToHtml(
     const clean = sanitizeSignatureHtml(signatureHtml);
     return clean ? `<div class="email-signature">${clean}</div>` : '';
   }
-  const text = typeof signature === 'string' ? signature.replace(/\r\n?/g, '\n').trim() : '';
-  if (!text) return '';
-  return text
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p class="email-signature">${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
+  return textToHtml(typeof signature === 'string' ? signature : '', 'email-signature');
 }
 
-function isRemoteResourceUrl(value: string): boolean {
-  return /^(?:https?:)?\/\//i.test(String(value || '').trim());
-}
-
-function srcsetHasRemoteResource(value: string): boolean {
-  return String(value || '')
-    .split(',')
-    .some((candidate) => isRemoteResourceUrl(candidate.trim().split(/\s+/)[0]));
-}
-
-function elementHasRemoteResource(element: Element): boolean {
-  if (isRemoteResourceUrl(element.getAttribute('src') || '')) return true;
-  if (srcsetHasRemoteResource(element.getAttribute('srcset') || '')) return true;
-  if (isRemoteResourceUrl(element.getAttribute('poster') || '')) return true;
-  if (element.tagName.toLowerCase() === 'image' && isRemoteResourceUrl(element.getAttribute('href') || element.getAttribute('xlink:href') || '')) {
-    return true;
+/**
+ * True when loading this address can contact another computer. The browser's own
+ * URL parser decides, because it also accepts forms such as "https:/host",
+ * "\\host", and addresses with a tab inside. The file base matches the page of
+ * the installed app, where "//host/share" opens a Windows network share.
+ */
+function isRemoteUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value, 'file:///');
+  } catch {
+    return false;
   }
-  return isRemoteResourceUrl(element.getAttribute('background') || '');
+  if (url.protocol === 'file:') return url.host !== '';
+  return !['data:', 'cid:', 'blob:', 'about:'].includes(url.protocol);
 }
 
-export function hasRemoteImages(html: string): boolean {
-  if (!html) return false;
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  return Array.from(doc.querySelectorAll('img, source, video, audio, track, image, [background]')).some(
-    elementHasRemoteResource,
+function srcsetUrls(value: string): string[] {
+  // An address ends at a space. Commas are allowed inside it, as in data: images.
+  return [...value.matchAll(/[\s,]*(\S+)(?:\s[^,]*)?(?:,|$)/g)].map((match) =>
+    match[1].replace(/,+$/, ''),
   );
 }
 
-export function sanitizeEmailHtml(
+/** True when a style value such as fill="url(...)" can load something from outside. */
+function styleValueIsRemote(value: string): boolean {
+  // A backslash can hide the function name from this check.
+  if (value.includes('\\')) return true;
+  return /(?:url|src|image|image-set)\s*\((?!\s*["']?\s*#)/i.test(value);
+}
+
+function isRemoteAttribute(element: Element, { name, value }: Attr): boolean {
+  switch (name.toLowerCase()) {
+    case 'src':
+    case 'poster':
+    case 'background':
+      return isRemoteUrl(value);
+    case 'srcset':
+      return srcsetUrls(value).some(isRemoteUrl);
+    case 'href':
+    case 'xlink:href':
+      // A link loads nothing until the user clicks it.
+      return !['a', 'area'].includes(element.tagName.toLowerCase()) && isRemoteUrl(value);
+    default:
+      // SVG accepts style values as plain attributes, such as fill and filter.
+      return element.namespaceURI !== 'http://www.w3.org/1999/xhtml' && styleValueIsRemote(value);
+  }
+}
+
+function remoteAttributes(doc: Document): { element: Element; name: string }[] {
+  return [...doc.querySelectorAll('*')].flatMap((element) =>
+    [...element.attributes]
+      .filter((attribute) => isRemoteAttribute(element, attribute))
+      .map((attribute) => ({ element, name: attribute.name })),
+  );
+}
+
+const BLANK_IMAGE =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+
+/**
+ * Clean the HTML of a received message. `hasRemoteContent` tells if the message
+ * loads anything from the internet. That content is taken out unless
+ * `allowRemoteImages` is set, because loading it tells the sender about the reader.
+ */
+export function prepareEmailHtml(
   html: string,
   options: { allowRemoteImages?: boolean } = {},
-): string {
+): { html: string; hasRemoteContent: boolean } {
   const clean = DOMPurify.sanitize(html || '', {
     ADD_ATTR: ['target'],
-    FORBID_TAGS: [
-      'style',
-      'script',
-      'iframe',
-      'object',
-      'embed',
-      'form',
-      'input',
-      'button',
-      'textarea',
-      'select',
-      'option',
-      'link',
-      'meta',
-      'base',
-    ],
+    FORBID_TAGS: FORBIDDEN_TAGS,
     FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick'],
   });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
-  doc.querySelectorAll('a').forEach((anchor) => {
-    const href = anchor.getAttribute('href') || '';
-    if (/^(https?:|mailto:)/i.test(href)) {
-      anchor.setAttribute('target', '_blank');
-      anchor.setAttribute('rel', 'noopener noreferrer nofollow');
-    } else {
-      anchor.removeAttribute('href');
-    }
-  });
+  secureLinks(doc);
+  const remote = remoteAttributes(doc);
   if (!options.allowRemoteImages) {
-    const blankImage = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
-    doc.querySelectorAll('img, source, video, audio, track, image, [background]').forEach((element) => {
-      if (isRemoteResourceUrl(element.getAttribute('src') || '')) {
-        if (element.tagName.toLowerCase() === 'img') {
-          // Keep the image box and alt text without a broken icon or a network request.
-          element.setAttribute('src', blankImage);
-        } else {
-          element.removeAttribute('src');
-        }
+    for (const { element, name } of remote) {
+      if (name === 'src' && element.tagName.toLowerCase() === 'img') {
+        // Keep the image box and alt text without a broken icon.
+        element.setAttribute('src', BLANK_IMAGE);
+      } else {
+        element.removeAttribute(name);
       }
-      if (srcsetHasRemoteResource(element.getAttribute('srcset') || '')) element.removeAttribute('srcset');
-      if (isRemoteResourceUrl(element.getAttribute('poster') || '')) element.removeAttribute('poster');
-      if (
-        element.tagName.toLowerCase() === 'image' &&
-        isRemoteResourceUrl(element.getAttribute('href') || element.getAttribute('xlink:href') || '')
-      ) {
-        element.removeAttribute('href');
-        element.removeAttribute('xlink:href');
-      }
-      if (isRemoteResourceUrl(element.getAttribute('background') || '')) {
-        element.removeAttribute('background');
-      }
-    });
+    }
   }
-  return doc.body.innerHTML;
+  return { html: doc.body.innerHTML, hasRemoteContent: remote.length > 0 };
 }
 
 export const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+function unquoteName(name: string): string {
+  const quoted = name.match(/^"(.*)"$/s);
+  if (quoted) return quoted[1].replace(/\\(.)/gs, '$1');
+  return name.replace(/^["']|["']$/g, '');
+}
 
 export function parseAddressList(raw: string): { contacts: Contact[]; invalid: string[] } {
   const parts: string[] = [];
   let current = '';
   let inQuote = false;
   let inAngle = false;
+  let escaped = false;
 
   for (const ch of raw) {
+    if (inQuote && (escaped || ch === '\\')) {
+      escaped = !escaped;
+      current += ch;
+      continue;
+    }
     if (ch === '"' && !inAngle) inQuote = !inQuote;
     if (ch === '<' && !inQuote) inAngle = true;
     if (ch === '>' && !inQuote) inAngle = false;
@@ -445,7 +465,7 @@ export function parseAddressList(raw: string): { contacts: Contact[]; invalid: s
     let email = part;
     const bracket = part.match(/^(.*?)<([^<>]+)>$/);
     if (bracket) {
-      name = bracket[1].trim().replace(/^["']|["']$/g, '');
+      name = unquoteName(bracket[1].trim());
       email = bracket[2].trim();
     }
     if (!EMAIL_PATTERN.test(email)) {
@@ -461,8 +481,19 @@ export function parseAddressList(raw: string): { contacts: Contact[]; invalid: s
   return { contacts, invalid };
 }
 
-export function formatContact(contact: Contact): string {
+/** Show a person as text for reading. */
+export function contactLabel(contact: Contact): string {
   return contact.name ? `${contact.name} <${contact.email}>` : contact.email;
+}
+
+/**
+ * Write a person for a recipient field. Names with a comma or another special
+ * character get quotes, so parseAddressList reads them back as one person.
+ */
+export function formatContact(contact: Contact): string {
+  if (!contact.name || !/[",;:<>@()[\]\\]/.test(contact.name)) return contactLabel(contact);
+  const name = contact.name.replace(/["\\]/g, '\\$&');
+  return `"${name}" <${contact.email}>`;
 }
 
 function triggerDownload(href: string, filename: string) {
@@ -494,9 +525,10 @@ export function emailDownloadName(subject: string): string {
   return `${safe}.eml`;
 }
 
-export function downloadEmail(source: string, subject: string): boolean {
-  if (!source) return false;
-  const url = URL.createObjectURL(new Blob([source], { type: 'message/rfc822' }));
+/** Save a message exactly as the server sent it. */
+export function downloadEmail(bytes: Uint8Array<ArrayBuffer>, subject: string): boolean {
+  if (!bytes || bytes.byteLength === 0) return false;
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'message/rfc822' }));
   triggerDownload(url, emailDownloadName(subject));
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return true;

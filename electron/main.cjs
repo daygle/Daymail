@@ -45,11 +45,17 @@ const COMPOSE_IPC_CHANNELS = new Set([
   'contacts:cached',
 ]);
 
+const RENDERER_PAGE = path.join(__dirname, '..', 'dist', 'index.html');
+
+function rendererDevServerUrl() {
+  return app.isPackaged ? '' : process.env.VITE_DEV_SERVER_URL || '';
+}
+
 function isAllowedRendererUrl(rawUrl) {
-  const devServerUrl = app.isPackaged ? '' : process.env.VITE_DEV_SERVER_URL;
+  const devServerUrl = rendererDevServerUrl();
   try {
     if (devServerUrl) return new URL(rawUrl).origin === new URL(devServerUrl).origin;
-    const pageUrl = pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).toString();
+    const pageUrl = pathToFileURL(RENDERER_PAGE).toString();
     return String(rawUrl || '').split(/[?#]/)[0] === pageUrl;
   } catch {
     return false;
@@ -80,6 +86,27 @@ function openExternal(url) {
   shell.openExternal(url).catch((error) => {
     console.error('Daymail could not open an external link:', error);
   });
+}
+
+/** Open links in the system browser. The window itself never leaves the app. */
+function keepLinksOutside(win) {
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url === win.webContents.getURL()) return;
+    event.preventDefault();
+    openExternal(url);
+  });
+}
+
+function loadRenderer(win, query = {}) {
+  const devServerUrl = rendererDevServerUrl();
+  if (!devServerUrl) return win.loadFile(RENDERER_PAGE, { query });
+  const url = new URL(devServerUrl);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  return win.loadURL(url.toString());
 }
 
 function showTrayHintOnce() {
@@ -313,22 +340,9 @@ function createWindow() {
     if (mainWindow === win) mainWindow = null;
   });
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    openExternal(url);
-    return { action: 'deny' };
-  });
+  keepLinksOutside(win);
 
-  win.webContents.on('will-navigate', (event, url) => {
-    const currentUrl = win.webContents.getURL() || '';
-    if (url === currentUrl) return;
-    event.preventDefault();
-    openExternal(url);
-  });
-
-  const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
-  const pagePath = path.join(__dirname, '..', 'dist', 'index.html');
-  const loadPromise = devServerUrl ? win.loadURL(devServerUrl) : win.loadFile(pagePath);
-  loadPromise.catch((error) => {
+  loadRenderer(win).catch((error) => {
     console.error('Daymail could not load its window:', error);
   });
 }
@@ -395,28 +409,9 @@ function createComposeWindow(payload) {
   win.on('closed', () => {
     composeWindows.delete(wcId);
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    openExternal(url);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (event, url) => {
-    const currentUrl = win.webContents.getURL() || '';
-    if (url === currentUrl) return;
-    event.preventDefault();
-    openExternal(url);
-  });
+  keepLinksOutside(win);
 
-  const devServerUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
-  const pagePath = path.join(__dirname, '..', 'dist', 'index.html');
-  let loadPromise;
-  if (devServerUrl) {
-    const url = new URL(devServerUrl);
-    url.searchParams.set('composeWindow', '1');
-    loadPromise = win.loadURL(url.toString());
-  } else {
-    loadPromise = win.loadFile(pagePath, { query: { composeWindow: '1' } });
-  }
-  loadPromise.catch((error) => {
+  loadRenderer(win, { composeWindow: '1' }).catch((error) => {
     console.error('Daymail could not load its reply window:', error);
   });
   return win;
@@ -532,9 +527,13 @@ if (!gotLock) {
         } catch (error) {
           console.warn('Daymail could not apply the Windows startup setting:', error.message);
         }
-        void registerWindowsMailClient().catch((error) => {
-          console.warn('Daymail could not register as a Windows mail app:', error.message);
-        });
+        // An unpacked copy has no installer, so the app registers at start. A
+        // development run would register the plain electron.exe instead.
+        if (app.isPackaged) {
+          void registerWindowsMailClient({ onlyIfChanged: true }).catch((error) => {
+            console.warn('Daymail could not register as a Windows mail app:', error.message);
+          });
+        }
       }
       configureApplicationMenu();
       registerIpcHandlers({

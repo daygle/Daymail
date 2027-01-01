@@ -68,6 +68,19 @@ export function eventDurationMinutes(event: CalendarEvent): number {
   return Math.max(15, timeToMinutes(event.endTime) - timeToMinutes(event.startTime));
 }
 
+/** The hours the week view shows: 7 to 21, or more when an event needs it. */
+export function weekHourRange(events: CalendarEvent[]): { startHour: number; endHour: number } {
+  let startHour = 7;
+  let endHour = 21;
+  for (const event of events) {
+    if (event.allDay) continue;
+    const start = timeToMinutes(event.startTime);
+    startHour = Math.min(startHour, Math.floor(start / 60));
+    endHour = Math.max(endHour, Math.ceil((start + eventDurationMinutes(event)) / 60));
+  }
+  return { startHour, endHour: Math.min(24, endHour) };
+}
+
 export interface PositionedEvent {
   event: CalendarEvent;
   col: number;

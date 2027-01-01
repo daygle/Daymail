@@ -136,11 +136,9 @@ async function processNewInbox(accountId, newInbox, options = {}) {
 }
 
 module.exports = {
-  STATE_FILE,
   localDateKey,
   isOutOfOfficeActive,
   shouldAutoReply,
-  readState,
   resetState,
   processNewInbox,
 };

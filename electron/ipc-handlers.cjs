@@ -47,6 +47,10 @@ function senderIsAllowed(event, channel) {
   return !event || !event.sender;
 }
 
+function accountIdFrom(payload) {
+  return payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+}
+
 function accountInputSecrets(input) {
   const secrets = [];
   if (!input || typeof input !== 'object') return secrets;
@@ -102,7 +106,7 @@ function handle(channel, task, secretPicker) {
           // Ignore secret lookup errors.
         }
       }
-      return { ok: false, error: describeError(error, serviceFor(channel), secrets), reported: undefined };
+      return { ok: false, error: describeError(error, serviceFor(channel), secrets) };
     }
   });
 }
@@ -189,10 +193,7 @@ function registerIpcHandlers(options = {}) {
   handle('account:switch', (payload) => store.setActiveAccount(payload && payload.id));
 
   handle('account:folder-choices', async (payload) => {
-    const accountId =
-      payload && typeof payload.accountId === 'string' && payload.accountId
-        ? payload.accountId
-        : store.getActiveId();
+    const accountId = accountIdFrom(payload) || store.getActiveId();
     if (!accountId || !store.getPublicAccount(accountId)) {
       throw new Error('That account is no longer connected.');
     }
@@ -200,7 +201,7 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:folder-roles', async (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its mail folders.');
     const saved = store.updateFolderRoles(
       accountId,
@@ -212,10 +213,7 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:sync-folder-choices', async (payload) => {
-    const accountId =
-      payload && typeof payload.accountId === 'string' && payload.accountId
-        ? payload.accountId
-        : store.getActiveId();
+    const accountId = accountIdFrom(payload) || store.getActiveId();
     if (!accountId || !store.getPublicAccount(accountId)) {
       throw new Error('That account is no longer connected.');
     }
@@ -223,7 +221,7 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:sync-folders', async (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its sync folders.');
     const saved = store.updateSyncFolders(
       accountId,
@@ -235,7 +233,7 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:signature', (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its signature.');
     return store.updateSignature(accountId, cleanSignature(payload && payload.signature), {
       ...(payload && payload.signatureHtml !== undefined
@@ -248,7 +246,7 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:favorite-folders', (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its favourite folders.');
     return store.updateFavoriteFolders(
       accountId,
@@ -257,15 +255,15 @@ function registerIpcHandlers(options = {}) {
   });
 
   handle('account:rules', (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its rules.');
     return store.updateRules(accountId, cleanRules(payload && payload.rules));
   });
 
   handle('account:out-of-office', async (payload) => {
-    const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
+    const accountId = accountIdFrom(payload);
     if (!accountId) throw new Error('Choose an account to change its out-of-office reply.');
-    const existing = store.getFullAccount(accountId);
+    const existing = store.getPublicAccount(accountId);
     if (!existing) throw new Error('That account is no longer connected.');
     const cleaned = cleanOutOfOffice(payload && payload.outOfOffice, { strict: true });
     const saved = store.updateOutOfOffice(accountId, cleaned);
@@ -278,18 +276,18 @@ function registerIpcHandlers(options = {}) {
   handle(
     'account:test',
     async (input) => {
-      const existing = input && input.id ? store.getFullAccount(input.id) : null;
+      const existing = input && input.id ? store.getEditableAccount(input.id) : null;
       const config = resolveAccountConfig(input, existing);
       return runConnectionTests(config);
     },
-    (input) => accountInputSecrets(input),
+    accountInputSecrets,
   );
 
   handle(
     'account:save',
     async (input) => {
       const editingId = input && typeof input.id === 'string' && input.id ? input.id : '';
-      const existing = editingId ? store.getFullAccount(editingId) : null;
+      const existing = editingId ? store.getEditableAccount(editingId) : null;
       if (editingId && !existing) {
         const error = new Error('That account is no longer connected. Close Account settings and try again.');
         error.reported = true;
@@ -321,15 +319,12 @@ function registerIpcHandlers(options = {}) {
       backgroundSync.refreshBackgroundSync({ restartWatchers: true });
       return saved;
     },
-    (input) => accountInputSecrets(input),
+    accountInputSecrets,
   );
 
   handle('account:disconnect', async (payload) => {
-    const accountId =
-      payload && typeof payload.accountId === 'string' && payload.accountId
-        ? payload.accountId
-        : '';
-    const account = accountId ? store.getFullAccount(accountId) : store.getFullAccount();
+    const accountId = accountIdFrom(payload);
+    const account = store.getEditableAccount(accountId);
     if (accountId && !account) throw new Error('That account is no longer connected.');
     const { revoked } = account ? await oauth.revoke(account) : { revoked: false };
     if (account) store.removeAccount(account.id);
@@ -390,10 +385,7 @@ function registerIpcHandlers(options = {}) {
   handle('mail:cached', (payload) => mail.getCachedMail(payload && payload.accountId));
   handle('mail:get-body', (payload) => mail.getEmailBody(payload || {}));
   handle('mail:sync', async (payload) => {
-    const accountId =
-      payload && typeof payload.accountId === 'string' && payload.accountId
-        ? payload.accountId
-        : store.getActiveId();
+    const accountId = accountIdFrom(payload) || store.getActiveId();
     const result = await mail.syncMailFor(accountId);
     if (accountId && result && Array.isArray(result.newInbox) && result.newInbox.length > 0) {
       try {
@@ -404,7 +396,6 @@ function registerIpcHandlers(options = {}) {
     }
     return result;
   });
-  handle('mail:load-older', (payload) => mail.loadOlder(payload || {}));
   handle('mail:search', (payload) => mail.search(payload || {}));
   handle('mail:set-flags', (payload) => mail.setFlags(payload || {}));
   handle('mail:create-folder', (payload) => mail.createFolder(payload || {}));

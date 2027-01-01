@@ -171,13 +171,6 @@ module.exports = {
   getSettings,
   updateSettings,
   normalizeSettings: normalize,
-  DEFAULTS,
-  ACCENT_COLORS,
-  MAIL_CHECK_INTERVALS,
-  MAIL_LIST_PREVIEW_LINES,
-  MAIL_DOWNLOAD_RANGES,
   DATE_FORMATS,
   TIME_FORMATS,
-  MAIL_VIEW_BUTTONS,
-  COMPOSE_BUTTONS,
 };
