@@ -8,19 +8,21 @@ export default defineConfig({
       name: 'daymail-dev-csp',
       apply: 'serve',
       transformIndexHtml(html) {
-        // Vite adds an inline fast-refresh preamble in development only.
-        return html.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'");
+        // In development only, Vite adds an inline fast-refresh script and a web socket.
+        return html
+          .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
+          .replace("connect-src 'self'", "connect-src 'self' ws:");
       },
     },
   ],
   base: './',
   server: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
     strictPort: true,
   },
   preview: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
   },
   build: {

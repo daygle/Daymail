@@ -1,0 +1,4 @@
+<!-- Added to the Store package manifest. The task starts turned off. The user turns it on in Windows Settings. -->
+<desktop:Extension Category="windows.startupTask" Executable="app\Daymail.exe" EntryPoint="Windows.FullTrustApplication">
+  <desktop:StartupTask TaskId="DaymailStartup" Enabled="false" DisplayName="Daymail" />
+</desktop:Extension>

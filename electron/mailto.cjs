@@ -137,15 +137,41 @@ function addRegistryValue(entry) {
   });
 }
 
-async function registerWindowsMailClient(execPath = process.execPath) {
+function registryHasValue(entry) {
+  return new Promise((resolve) => {
+    const args = ['query', entry.key, ...(entry.name ? ['/v', entry.name] : ['/ve'])];
+    execFile(regExePath(), args, { windowsHide: true }, (error, stdout) => {
+      resolve(!error && String(stdout || '').includes(entry.data));
+    });
+  });
+}
+
+/**
+ * Register Daymail as a mail app for the current Windows user. With
+ * `onlyIfChanged`, skip the writes when this copy of the app is registered
+ * already, because every value needs its own reg.exe process.
+ */
+async function registerWindowsMailClient({
+  execPath = process.execPath,
+  onlyIfChanged = false,
+} = {}) {
   if (process.platform !== 'win32') return false;
-  for (const entry of windowsMailRegistrationEntries(execPath)) {
+  const entries = windowsMailRegistrationEntries(execPath);
+  if (onlyIfChanged) {
+    // The command holds the app path, and the last value proves the run finished.
+    const command = entries.find((entry) => entry.key.endsWith('\\shell\\open\\command'));
+    const last = entries[entries.length - 1];
+    if ((await registryHasValue(command)) && (await registryHasValue(last))) return true;
+  }
+  for (const entry of entries) {
     await addRegistryValue(entry);
   }
   return true;
 }
 
-function windowsDefaultAppsUrl() {
+function windowsDefaultAppsUrl({ storeApp = false } = {}) {
+  // The direct link needs the registry entries, which the Store package does not have.
+  if (storeApp) return 'ms-settings:defaultapps';
   const parts = String(os.release() || '').split('.');
   const build = Number(parts[2]);
   if (Number.isFinite(build) && build >= 22000) {
@@ -155,7 +181,6 @@ function windowsDefaultAppsUrl() {
 }
 
 module.exports = {
-  WINDOWS_PROG_ID,
   parseMailtoUrl,
   extractMailtoArg,
   windowsMailRegistrationEntries,

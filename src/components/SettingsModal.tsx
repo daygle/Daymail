@@ -49,7 +49,11 @@ import {
   MAIL_DOWNLOAD_RANGE_CHOICES,
   isMailCheckInterval,
 } from '../data/sync';
-import { MAIL_LIST_PREVIEW_CHOICES, isMailListPreviewLines } from '../data/options';
+import {
+  MAIL_LIST_PREVIEW_CHOICES,
+  MAX_ATTACHMENT_MB_CHOICES,
+  isMailListPreviewLines,
+} from '../data/options';
 import {
   DATE_FORMAT_CHOICES,
   DEFAULT_DATE_FORMAT,
@@ -61,11 +65,11 @@ import {
 import { COMPOSE_BUTTON_CHOICES, MAIL_VIEW_BUTTON_CHOICES } from '../data/buttons';
 import {
   cx,
-  escapeHtml,
   formatFullDate,
   htmlToText,
   sanitizeSignatureHtml,
   signatureToHtml,
+  textToHtml,
 } from '../lib/utils';
 
 interface SettingsModalProps {
@@ -160,11 +164,7 @@ type SignatureLike =
       signatureFormat?: SignatureFormat;
     };
 
-function normalizeSignature(value?: string): string {
-  return typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
-}
-
-function normalizeSignatureHtml(value?: string): string {
+function normalizeText(value?: string): string {
   return typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : '';
 }
 
@@ -174,8 +174,8 @@ function normalizeSignatureDraft(value?: SignatureLike): SignatureDraft {
   const html = value ? ('html' in value ? value.html : value.signatureHtml) : '';
   return {
     format: format === 'html' ? 'html' : 'text',
-    text: normalizeSignature(text),
-    html: normalizeSignatureHtml(html),
+    text: normalizeText(text),
+    html: normalizeText(html),
   };
 }
 
@@ -183,22 +183,13 @@ function signatureDraftEqual(a?: SignatureLike, b?: SignatureLike): boolean {
   return JSON.stringify(normalizeSignatureDraft(a)) === JSON.stringify(normalizeSignatureDraft(b));
 }
 
-function plainTextToHtml(text: string): string {
-  const clean = normalizeSignature(text);
-  if (!clean) return '';
-  return clean
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
 function normalizeOutOfOffice(value?: OutOfOfficeSettings): OutOfOfficeSettings {
   return {
     enabled: Boolean(value?.enabled),
     subject: typeof value?.subject === 'string' ? value.subject.trim() : '',
     format: value?.format === 'html' ? 'html' : 'text',
-    message: normalizeSignature(value?.message),
-    messageHtml: normalizeSignatureHtml(value?.messageHtml),
+    message: normalizeText(value?.message),
+    messageHtml: normalizeText(value?.messageHtml),
     startDate: typeof value?.startDate === 'string' ? value.startDate : '',
     endDate: typeof value?.endDate === 'string' ? value.endDate : '',
   };
@@ -549,6 +540,14 @@ export function SettingsModal({
     );
   };
 
+  const selectMaxAttachmentMb = (value: number) => {
+    if (busy) return;
+    const limit = MAX_ATTACHMENT_MB_CHOICES.find((choice) => choice === value);
+    if (!limit) return;
+    setError(null);
+    setSettings((previous) => (previous ? { ...previous, maxAttachmentMb: limit } : previous));
+  };
+
   const toggleMailButton = (id: MailViewButtonId) => {
     if (busy) return;
     setError(null);
@@ -798,7 +797,7 @@ export function SettingsModal({
       const current = previous[accountId] ?? normalizeSignatureDraft(account);
       const next: SignatureDraft = { ...current, format };
       if (format === 'html' && !next.html && next.text) {
-        next.html = plainTextToHtml(next.text);
+        next.html = textToHtml(next.text);
       } else if (format === 'text' && !next.text && next.html) {
         next.text = htmlToText(sanitizeSignatureHtml(next.html)).trim();
       }
@@ -829,7 +828,7 @@ export function SettingsModal({
       if ((current.format === 'html' ? 'html' : 'text') === format) return previous;
       const next: OutOfOfficeSettings = { ...current, format };
       if (format === 'html') {
-        next.messageHtml = plainTextToHtml(next.message);
+        next.messageHtml = textToHtml(next.message);
       } else {
         next.message = htmlToText(sanitizeSignatureHtml(next.messageHtml)).trim();
       }
@@ -2119,6 +2118,28 @@ export function SettingsModal({
                   Composing
                 </div>
                 <div className="settings-options">
+                  <div className="settings-option settings-interval-option">
+                    <span>
+                      <strong>Maximum Attachment Size</strong>
+                      <small>
+                        The limit for all files in one message together. Your mail server and the
+                        server of the recipient have their own limits, often 20 to 25 MB.
+                      </small>
+                    </span>
+                    <select
+                      className="settings-select"
+                      aria-label="Maximum Attachment Size"
+                      value={settings.maxAttachmentMb}
+                      onChange={(event) => selectMaxAttachmentMb(Number(event.target.value))}
+                      disabled={busy}
+                    >
+                      {MAX_ATTACHMENT_MB_CHOICES.map((choice) => (
+                        <option key={choice} value={choice}>
+                          {`${choice} MB`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <label className="settings-option">
                     <input
                       type="checkbox"
@@ -2448,21 +2469,45 @@ export function SettingsModal({
                       </small>
                     </span>
                   </label>
-                  <label className="settings-option">
-                    <input
-                      type="checkbox"
-                      checked={settings.startWithWindows}
-                      onChange={() => toggle('startWithWindows')}
-                      disabled={busy}
-                    />
-                    <span>
-                      <strong>Start Daymail When I Sign In to Windows</strong>
-                      <small>
-                        Daymail opens automatically when you sign in to Windows. Turn this off to
-                        remove Daymail from Windows startup apps.
-                      </small>
-                    </span>
-                  </label>
+                  {desktop?.isStoreApp ? (
+                    <div className="settings-option settings-default-mail">
+                      <span>
+                        <strong>Start Daymail When I Sign In to Windows</strong>
+                        <small>
+                          Windows controls this setting for apps from the Microsoft Store. Turn
+                          Daymail on or off in the Windows startup apps list.
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn subtle small-btn"
+                        onClick={() => {
+                          desktop.settings.openStartupApps().catch(() => {
+                            setError('Daymail could not open Windows Settings.');
+                          });
+                        }}
+                        disabled={busy}
+                      >
+                        Open Startup Apps
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="settings-option">
+                      <input
+                        type="checkbox"
+                        checked={settings.startWithWindows}
+                        onChange={() => toggle('startWithWindows')}
+                        disabled={busy}
+                      />
+                      <span>
+                        <strong>Start Daymail When I Sign In to Windows</strong>
+                        <small>
+                          Daymail opens automatically when you sign in to Windows. Turn this off to
+                          remove Daymail from Windows startup apps.
+                        </small>
+                      </span>
+                    </label>
+                  )}
                 </div>
               </section>
                 </>
@@ -2470,7 +2515,7 @@ export function SettingsModal({
 
               {tab === 'system' && (
                 <>
-              {desktop?.platform === 'win32' && (
+              {desktop?.platform === 'win32' && !desktop.isStoreApp && (
                 <section className="account-section" aria-label="Desktop Shortcut">
                   <div className="account-section-title">Desktop Shortcut</div>
                   <div className="settings-options">

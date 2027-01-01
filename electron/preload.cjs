@@ -19,6 +19,7 @@ ipcRenderer.on('mailto:open', (_event, payload) => {
 contextBridge.exposeInMainWorld('daymail', {
   isDesktop: true,
   platform: process.platform,
+  isStoreApp: Boolean(process.windowsStore),
   window: {
     minimize: () => ipcRenderer.send('window:minimize'),
     toggleMaximize: () => ipcRenderer.send('window:toggle-maximize'),
@@ -67,7 +68,6 @@ contextBridge.exposeInMainWorld('daymail', {
     cached: (accountId) => invoke('mail:cached', accountId ? { accountId } : undefined),
     getBody: (payload) => invoke('mail:get-body', payload),
     sync: (accountId) => invoke('mail:sync', accountId ? { accountId } : undefined),
-    loadOlder: (payload) => invoke('mail:load-older', payload),
     search: (payload) => invoke('mail:search', payload),
     setFlags: (payload) => invoke('mail:set-flags', payload),
     createFolder: (payload) => invoke('mail:create-folder', payload),
@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld('daymail', {
     save: (input) => invoke('settings:save', input),
     desktopShortcutStatus: () => invoke('settings:desktop-shortcut-status'),
     createDesktopShortcut: () => invoke('settings:create-desktop-shortcut'),
+    openStartupApps: () => invoke('settings:open-startup-apps'),
   },
   compose: {
     getState: () => invoke('compose:get-state'),

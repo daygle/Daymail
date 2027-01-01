@@ -48,6 +48,7 @@ app.setPath('userData', DATA_ROOT);
 
 process.env.DAYMAIL_GOOGLE_CLIENT_ID = 'regression-client-id';
 process.env.DAYMAIL_GOOGLE_CLIENT_SECRET = 'regression-client-secret';
+process.env.DAYMAIL_MICROSOFT_CLIENT_ID = 'regression-microsoft-client-id';
 
 const CALENDAR_EVENT_DAY = 5;
 
@@ -580,7 +581,6 @@ async function testMigration(call, servers, store) {
           timestamp: new Date().toISOString(),
           read: false,
           starred: false,
-          labels: [],
           attachments: [],
         },
       },
@@ -1651,7 +1651,9 @@ function stopChildProcess(child) {
 function runFreshElectronRestartProbe() {
   const probePath = path.join(__dirname, 'restart-probe.cjs');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [probePath], {
+    // Forward --no-sandbox so the suite also runs as root (containers, CI).
+    const args = app.commandLine.hasSwitch('no-sandbox') ? ['--no-sandbox', probePath] : [probePath];
+    const child = spawn(process.execPath, args, {
       cwd: path.join(__dirname, '..'),
       env: { ...process.env, DAYMAIL_TEST_PROFILE: DATA_ROOT },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -1766,6 +1768,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
       instantMail: true,
       mailListPreviewLines: 2,
       mailDownloadRange: '1m',
+      maxAttachmentMb: 20,
       dateFormat: 'mdy-abbr',
       timeFormat: '12h',
       replyInNewWindow: false,
@@ -1786,6 +1789,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: true,
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
+    maxAttachmentMb: 50,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
@@ -1805,6 +1809,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: true,
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
+    maxAttachmentMb: 50,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
@@ -1834,6 +1839,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     instantMail: 'yes',
     mailListPreviewLines: 9,
     mailDownloadRange: '12m',
+    maxAttachmentMb: 7,
     dateFormat: 'neon-date',
     timeFormat: '25h',
     replyInNewWindow: 'yes',
@@ -1848,6 +1854,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     'an unknown accent colour must fall back to Blue',
   );
   assert.equal(invalidSettings.mailCheckInterval, 60, 'an unknown check interval must fall back');
+  assert.equal(invalidSettings.maxAttachmentMb, 20, 'an unknown attachment limit must fall back');
   assert.equal(invalidSettings.instantMail, true, 'a non-boolean Instant Mail value must fall back');
   assert.equal(
     invalidSettings.replyInNewWindow,
@@ -3985,11 +3992,6 @@ async function testMailDownloadRange(call) {
 
     const oneMonth = await call('mail:sync');
     assert.deepEqual(subjects(oneMonth), ['Range 5 days'], 'one month must download only recent mail');
-    assert.equal(
-      oneMonth.hasOlder?.inbox,
-      false,
-      'mail in the download range must not show a Load Older button',
-    );
 
     await call('settings:save', { mailDownloadRange: '2m' });
     const twoMonths = await call('mail:sync');
@@ -4043,7 +4045,6 @@ async function testMailDownloadRange(call) {
       ].sort(),
       'All Emails must download every message in the mailbox',
     );
-    assert.equal(allMail.hasOlder?.inbox, false, 'All Emails must not need an older page');
 
     await call('settings:save', { mailDownloadRange: '1m' });
     const shorter = await call('mail:sync');
@@ -5020,8 +5021,18 @@ async function testOAuthAddressBook(call, servers, store) {
     json: async () => body,
   });
   const originalFetch = global.fetch;
+  const tokenRequests = [];
   global.fetch = async (url, init = {}) => {
     const text = String(url);
+    if (text === microsoftDef.tokenUrl) {
+      const params = Object.fromEntries(new URLSearchParams(String(init.body)));
+      tokenRequests.push(params);
+      return jsonResponse({
+        access_token: 'microsoft-contacts-token',
+        refresh_token: 'microsoft-refresh-2',
+        expires_in: 3600,
+      });
+    }
     if (!text.startsWith('https://graph.microsoft.com/v1.0/')) {
       throw new Error(`Unexpected network request in OAuth address book test: ${text}`);
     }
@@ -5099,8 +5110,8 @@ async function testOAuthAddressBook(call, servers, store) {
     carddav: { url: 'https://graph.microsoft.com/v1.0/me/contacts' },
     allowSelfSigned: false,
     oauth: {
-      accessToken: 'microsoft-contacts-token',
-      refreshToken: '',
+      accessToken: 'microsoft-mail-token',
+      refreshToken: 'microsoft-refresh-1',
       expiresAt: Date.now() + 3600000,
     },
   });
@@ -5119,8 +5130,18 @@ async function testOAuthAddressBook(call, servers, store) {
       graphRequests.every(
         (request) => request.authorization === 'Bearer microsoft-contacts-token',
       ),
-      'Microsoft Graph contacts requests must use the sign-in Bearer token',
+      'Microsoft Graph contacts requests must use the contacts token, not the mail token',
     );
+    assert.equal(tokenRequests.length, 1, 'one contacts token must serve the whole sync');
+    assert.equal(tokenRequests[0].refresh_token, 'microsoft-refresh-1');
+    assert.equal(
+      tokenRequests[0].scope,
+      'offline_access https://graph.microsoft.com/Contacts.Read',
+      'the contacts token request must name only the contacts service',
+    );
+    const savedOAuth = store.getFullAccount(microsoftAccount.id).oauth;
+    assert.equal(savedOAuth.accessToken, 'microsoft-mail-token', 'the mail token must stay saved');
+    assert.equal(savedOAuth.refreshToken, 'microsoft-refresh-2', 'a rotated token must be saved');
     assert.ok(graphRequests.some((request) => request.url.includes('$skiptoken=2')));
     const microsoftCache = JSON.parse(
       fs.readFileSync(
@@ -5157,6 +5178,7 @@ async function testOAuthAddressBook(call, servers, store) {
       ),
       'an incremental Microsoft Contacts sync must not read the full list',
     );
+    assert.equal(tokenRequests.length, 1, 'a valid contacts token must be used again');
 
     graphRequests.length = 0;
     global.fetch = async () => jsonResponse({ error: { message: 'No access' } }, 401);
@@ -5809,7 +5831,17 @@ async function testStartupAndShortcut(call) {
     { supported: false, applied: false },
     'startup registration must do nothing outside Windows',
   );
+  assert.deepEqual(
+    startup.applyStartWithWindows(app, true, { platform: 'win32', storeApp: true }),
+    { supported: false, applied: false },
+    'the Store package starts through its manifest, not through a login item',
+  );
   assert.equal(app.calls.length, callsBefore, 'startup must not call the login item API off Windows');
+  assert.equal(
+    startup.getDesktopShortcutStatus({ app, platform: 'win32', storeApp: true }).supported,
+    false,
+    'the Store package must not offer a Desktop shortcut',
+  );
 
   const links = new Map();
   const writes = [];
@@ -5863,17 +5895,20 @@ async function testStartupAndShortcut(call) {
     startup.createDesktopShortcut({ app, shell, platform: 'linux' }),
     { supported: false, created: false, exists: false, path: '' },
   );
-  assert.deepEqual(await call('settings:desktop-shortcut-status'), {
-    supported: false,
-    exists: false,
-    path: '',
-  });
-  assert.deepEqual(await call('settings:create-desktop-shortcut'), {
-    supported: false,
-    created: false,
-    exists: false,
-    path: '',
-  });
+  const shortcutStatus = await call('settings:desktop-shortcut-status');
+  if (process.platform === 'win32') {
+    // Creating one here would change the real Desktop.
+    assert.equal(shortcutStatus.supported, true);
+    assert.match(shortcutStatus.path, /\\Daymail\.lnk$/);
+  } else {
+    assert.deepEqual(shortcutStatus, { supported: false, exists: false, path: '' });
+    assert.deepEqual(await call('settings:create-desktop-shortcut'), {
+      supported: false,
+      created: false,
+      exists: false,
+      path: '',
+    });
+  }
   console.log('STARTUP_AND_SHORTCUT ok');
 }
 

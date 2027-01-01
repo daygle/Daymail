@@ -120,11 +120,9 @@ function decodeVcardValue(value, params = '') {
   if (/ENCODING=QUOTED-PRINTABLE/i.test(params)) {
     decoded = decodeQuotedPrintable(decoded, charsetMatch ? charsetMatch[1].replace(/^"|"$/g, '') : '');
   }
+  // One pass, so an escaped backslash before "n" does not become a line break.
   return decoded
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\')
+    .replace(/\\([nN,;\\])/g, (_match, char) => (/n/i.test(char) ? '\n' : char))
     .trim();
 }
 
@@ -360,7 +358,7 @@ async function fetchGraphCollection(baseUrl, accessToken, previousBook, previous
 }
 
 async function fetchMicrosoftContacts(account, previousCache = null) {
-  const accessToken = await oauth.getAccessToken(account);
+  const accessToken = await oauth.getAccessToken(account, 'contacts');
   const contacts = [];
   const byEmail = new Map();
   const addressBooks = [];
@@ -372,6 +370,13 @@ async function fetchMicrosoftContacts(account, previousCache = null) {
   );
   const previousBookCards = (previousCache && previousCache.bookCards) || {};
 
+  const storeCollection = (book, cards) => {
+    bookCards[book.url] = cards;
+    for (const entries of Object.values(cards)) {
+      for (const contact of entries) addContact(byEmail, contacts, contact);
+    }
+    addressBooks.push(book);
+  };
   const addCollection = async (baseUrl, displayName) => {
     const result = await fetchGraphCollection(
       baseUrl,
@@ -379,16 +384,16 @@ async function fetchMicrosoftContacts(account, previousCache = null) {
       previousBooks.get(baseUrl),
       previousBookCards[baseUrl],
     );
-    bookCards[baseUrl] = result.cards;
-    for (const entries of Object.values(result.cards)) {
-      for (const contact of entries) addContact(byEmail, contacts, contact);
-    }
-    addressBooks.push({
-      url: baseUrl,
-      displayName,
-      ctag: '',
-      syncToken: result.syncToken || '',
-    });
+    storeCollection(
+      { url: baseUrl, displayName, ctag: '', syncToken: result.syncToken || '' },
+      result.cards,
+    );
+  };
+  // A folder that cannot be read right now keeps its contacts from the last sync.
+  const keepPreviousCollection = (baseUrl) => {
+    const book = previousBooks.get(baseUrl);
+    const cards = previousBookCards[baseUrl];
+    if (book && cards) storeCollection(book, cards);
   };
 
   await addCollection(MICROSOFT_GRAPH_CONTACTS_URL, 'Microsoft Contacts');
@@ -403,6 +408,9 @@ async function fetchMicrosoftContacts(account, previousCache = null) {
     ).items;
   } catch (error) {
     console.warn('Daymail could not list Microsoft contact folders:', error && error.message);
+    for (const url of previousBooks.keys()) {
+      if (url !== MICROSOFT_GRAPH_CONTACTS_URL) keepPreviousCollection(url);
+    }
   }
   for (const folder of folders) {
     if (!folder || typeof folder !== 'object' || typeof folder.id !== 'string' || !folder.id) {
@@ -421,6 +429,7 @@ async function fetchMicrosoftContacts(account, previousCache = null) {
         `Daymail could not load Microsoft contact folder ${folder.displayName || folder.id}:`,
         error && error.message,
       );
+      keepPreviousCollection(folderUrl);
     }
   }
   return { addressBooks, contacts: sortContacts(contacts), bookCards };
@@ -431,7 +440,7 @@ async function syncBookCards(client, book, previousBook, previousCards) {
     url: book.url,
     props: { 'd:getetag': {} },
     syncLevel: 1,
-    ...(previousBook.syncToken ? { syncToken: previousBook.syncToken } : {}),
+    syncToken: previousBook.syncToken,
   });
   const { changed, deleted, syncToken } = parseSyncCollectionResponses(responses, book.url);
   const cards = { ...previousCards };
@@ -485,13 +494,21 @@ async function fetchAllContacts(client, account, previousCache = null) {
   let failures = 0;
   let firstError = null;
 
+  const storeBook = (book, cards) => {
+    nextBooks.push(book);
+    nextBookCards[book.url] = cards;
+    for (const data of Object.values(cards)) {
+      for (const contact of parseVCards(data)) addContact(byEmail, contacts, contact);
+    }
+  };
+
   for (const book of books) {
+    const previousBook = previousBooks.get(book.url);
+    const previousCards = previousBookCards[book.url];
+    const hasPreviousCards = Boolean(
+      previousCards && typeof previousCards === 'object' && !Array.isArray(previousCards),
+    );
     try {
-      const previousBook = previousBooks.get(book.url);
-      const previousCards = previousBookCards[book.url];
-      const hasPreviousCards = Boolean(
-        previousCards && typeof previousCards === 'object' && !Array.isArray(previousCards),
-      );
       let cards = null;
       let syncToken = book.syncToken || (previousBook && previousBook.syncToken) || '';
       if (
@@ -505,6 +522,8 @@ async function fetchAllContacts(client, account, previousCache = null) {
       } else {
         if (
           previousBook &&
+          // Without a token the server lists what exists, not what was deleted.
+          previousBook.syncToken &&
           hasPreviousCards &&
           Array.isArray(book.reports) &&
           book.reports.includes('syncCollection')
@@ -530,13 +549,7 @@ async function fetchAllContacts(client, account, previousCache = null) {
           }
         }
       }
-      nextBooks.push({ ...book, syncToken });
-      nextBookCards[book.url] = cards;
-      for (const data of Object.values(cards)) {
-        for (const contact of parseVCards(data)) {
-          addContact(byEmail, contacts, contact);
-        }
-      }
+      storeBook({ ...book, syncToken }, cards);
     } catch (error) {
       failures += 1;
       if (!firstError) firstError = error;
@@ -544,6 +557,8 @@ async function fetchAllContacts(client, account, previousCache = null) {
         `Daymail could not load address book ${addressBookName(book)}:`,
         error && error.message,
       );
+      // Keep the contacts and version from the last sync, so the next one retries.
+      if (previousBook && hasPreviousCards) storeBook(previousBook, previousCards);
     }
   }
 
@@ -604,5 +619,4 @@ module.exports = {
     }),
   getCachedContacts,
   testCarddavConnection,
-  parseVCards,
 };

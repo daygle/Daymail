@@ -1,19 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Attachment, ComposeButtonId, ComposeState, Contact } from './types';
+import type { ComposeButtonId, ComposeState, Contact } from './types';
 import { DEFAULT_ACCENT, applyAccentColor, isAccentColor } from './data/accents';
 import { ComposePanel } from './components/ComposePanel';
-import {
-  composePayload,
-  isComposeDirty,
-  MAX_FILE_BYTES,
-  MAX_TOTAL_ATTACHMENT_BYTES,
-} from './lib/compose';
-import { parseAddressList, readFileAsDataUrl, uid } from './lib/utils';
-
-function errorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
-}
+import { checkRecipients, composePayload, isComposeDirty, readAttachments } from './lib/compose';
+import { errorMessage } from './lib/utils';
 
 export function ComposeWindow() {
   const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
@@ -136,25 +126,15 @@ export function ComposeWindow() {
 
   const handleSend = async () => {
     if (!compose || busy || actionRef.current) return;
-    const to = parseAddressList(compose.to);
-    const cc = parseAddressList(compose.cc);
-    const bcc = parseAddressList(compose.bcc);
-    if (to.invalid.length > 0 || cc.invalid.length > 0 || bcc.invalid.length > 0) {
-      setError('Check the email addresses. Use commas to separate people.');
-      return;
-    }
-    const recipients = [...to.contacts, ...cc.contacts, ...bcc.contacts];
-    if (recipients.length === 0) {
-      setError('Add at least one recipient before sending.');
+    const recipients = checkRecipients(compose);
+    if (recipients.error) {
+      setError(recipients.error);
       return;
     }
     if (!desktop) {
       setError('Connect a mail server before sending.');
       return;
     }
-    const firstRecipient = recipients[0];
-    const recipientLabel = firstRecipient.name || firstRecipient.email;
-    const suffix = recipients.length > 1 ? ` and ${recipients.length - 1} more` : '';
     actionRef.current = true;
     setBusy('send');
     setError(null);
@@ -162,7 +142,7 @@ export function ComposeWindow() {
       const result = await desktop.mail.send({ ...composePayload(compose), accountId });
       await notifyMain({
         accountId,
-        message: `Message sent to ${recipientLabel}${suffix}`,
+        message: `Message sent to ${recipients.label}`,
         tone: 'success',
         warning: result.warning || null,
       });
@@ -176,32 +156,8 @@ export function ComposeWindow() {
 
   const handleAddAttachments = async (files: FileList | File[]) => {
     if (!compose) return;
-    const incoming = Array.from(files);
-    let runningSize = compose.attachments.reduce((sum, item) => sum + item.size, 0);
-    const added: Attachment[] = [];
-    for (const file of incoming) {
-      if (file.size > MAX_FILE_BYTES) {
-        setError(`${file.name} is too large. Files are limited to 1 MB each.`);
-        continue;
-      }
-      if (runningSize + file.size > MAX_TOTAL_ATTACHMENT_BYTES) {
-        setError('Attachments are limited to 2.5 MB total.');
-        break;
-      }
-      try {
-        const dataUrl = await readFileAsDataUrl(file);
-        added.push({
-          id: uid('att'),
-          name: file.name,
-          size: file.size,
-          mime: file.type || 'application/octet-stream',
-          dataUrl,
-        });
-        runningSize += file.size;
-      } catch {
-        setError(`Could not attach ${file.name}.`);
-      }
-    }
+    const { added, problems } = await readAttachments(files, compose.attachments);
+    if (problems.length > 0) setError(problems.join(' '));
     if (added.length > 0) {
       setCompose((previous) =>
         previous ? { ...previous, attachments: [...previous.attachments, ...added] } : previous,

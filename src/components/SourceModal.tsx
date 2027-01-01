@@ -1,19 +1,23 @@
 import { useEffect, useState } from 'react';
 import { CircleAlert, Code2, Download, RefreshCw, X } from 'lucide-react';
 import type { Email } from '../types';
-import { downloadEmail } from '../lib/utils';
+import { errorMessage } from '../lib/utils';
 
 interface SourceModalProps {
   email: Email;
+  accountId: string;
+  onDownload: (email: Email) => void;
+  downloading: boolean;
   onClose: () => void;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error && error.message) return error.message;
-  return 'Daymail could not load the message source. Try again.';
-}
-
-export function SourceModal({ email, onClose }: SourceModalProps) {
+export function SourceModal({
+  email,
+  accountId,
+  onDownload,
+  downloading,
+  onClose,
+}: SourceModalProps) {
   const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
   const [source, setSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -33,13 +37,13 @@ export function SourceModal({ email, onClose }: SourceModalProps) {
       };
     }
     desktop.mail
-      .getSource({ emailId: email.id })
+      .getSource({ emailId: email.id, accountId })
       .then((result) => {
         if (!active) return;
         setSource(typeof result?.source === 'string' ? result.source : '');
       })
       .catch((loadError) => {
-        if (active) setError(errorMessage(loadError));
+        if (active) setError(errorMessage(loadError, 'Daymail could not load the message source. Try again.'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -47,7 +51,7 @@ export function SourceModal({ email, onClose }: SourceModalProps) {
     return () => {
       active = false;
     };
-  }, [desktop, email.id, attempt]);
+  }, [desktop, accountId, email.id, attempt]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -125,7 +129,8 @@ export function SourceModal({ email, onClose }: SourceModalProps) {
               <button
                 type="button"
                 className="btn ghost"
-                onClick={() => downloadEmail(source, email.subject)}
+                disabled={downloading}
+                onClick={() => onDownload(email)}
               >
                 <Download size={15} />
                 Download .eml

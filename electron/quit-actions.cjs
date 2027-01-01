@@ -65,14 +65,6 @@ async function emptyFoldersForExit(folders, { timeoutMs = QUIT_TRASH_TIMEOUT_MS 
   return results;
 }
 
-async function emptyAllTrashForExit(options) {
-  return emptyFoldersForExit(['trash'], options);
-}
-
-async function emptyAllSpamForExit(options) {
-  return emptyFoldersForExit(['spam'], options);
-}
-
 async function runQuitCleanup(options) {
   const settings = settingsStore.getSettings();
   const folders = [];
@@ -82,10 +74,4 @@ async function runQuitCleanup(options) {
   return emptyFoldersForExit(folders, options);
 }
 
-module.exports = {
-  runQuitCleanup,
-  emptyAllTrashForExit,
-  emptyAllSpamForExit,
-  emptyFoldersForExit,
-  QUIT_TRASH_TIMEOUT_MS,
-};
+module.exports = { runQuitCleanup };

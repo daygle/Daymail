@@ -28,12 +28,10 @@ import type {
 } from '../types';
 import {
   cx,
-  formatContact,
+  contactLabel,
   formatFileSize,
   formatFullDate,
-  hasRemoteImages,
-  labelSlug,
-  sanitizeEmailHtml,
+  prepareEmailHtml,
 } from '../lib/utils';
 import { AttachmentGlyph } from './AttachmentGlyph';
 import { Avatar } from './Avatar';
@@ -103,9 +101,8 @@ export function ReaderPane({
   }, [email?.id]);
 
   const rawBody = email?.body ?? '';
-  const hasRemoteContent = useMemo(() => hasRemoteImages(rawBody), [rawBody]);
-  const sanitizedBody = useMemo(
-    () => sanitizeEmailHtml(rawBody, { allowRemoteImages: showRemoteImages }),
+  const { html: sanitizedBody, hasRemoteContent } = useMemo(
+    () => prepareEmailHtml(rawBody, { allowRemoteImages: showRemoteImages }),
     [rawBody, showRemoteImages],
   );
 
@@ -295,14 +292,9 @@ export function ReaderPane({
 
       <div className="reader-scroll" ref={scrollRef}>
         <article className="reader-inner">
-          {(email.labels.length > 0 || isDraft) && (
+          {isDraft && (
             <div className="reader-topline">
-              {isDraft && <span className="label-chip label-draft">Draft</span>}
-              {email.labels.map((label) => (
-                <span key={label} className={cx('label-chip', `label-${labelSlug(label)}`)}>
-                  {label}
-                </span>
-              ))}
+              <span className="label-chip label-draft">Draft</span>
             </div>
           )}
 
@@ -334,26 +326,26 @@ export function ReaderPane({
             <dl className="recipient-details">
               <div>
                 <dt>From</dt>
-                <dd>{formatContact(email.from)}</dd>
+                <dd>{contactLabel(email.from)}</dd>
               </div>
               <div>
                 <dt>To</dt>
                 <dd>
                   {email.to.length > 0
-                    ? email.to.map(formatContact).join(', ')
+                    ? email.to.map(contactLabel).join(', ')
                     : 'Undisclosed recipients'}
                 </dd>
               </div>
               {email.cc && email.cc.length > 0 && (
                 <div>
                   <dt>Cc</dt>
-                  <dd>{email.cc.map(formatContact).join(', ')}</dd>
+                  <dd>{email.cc.map(contactLabel).join(', ')}</dd>
                 </div>
               )}
               {email.bcc && email.bcc.length > 0 && (
                 <div>
                   <dt>Bcc</dt>
-                  <dd>{email.bcc.map(formatContact).join(', ')}</dd>
+                  <dd>{email.bcc.map(contactLabel).join(', ')}</dd>
                 </div>
               )}
               <div>

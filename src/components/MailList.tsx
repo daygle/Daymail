@@ -27,7 +27,6 @@ import {
   cx,
   dateGroupLabel,
   formatListTime,
-  labelSlug,
 } from '../lib/utils';
 import { Avatar } from './Avatar';
 import { MoveToFolderMenu } from './MoveToFolderMenu';
@@ -58,9 +57,6 @@ interface MailListProps {
   onCancelSelection: () => void;
   onResetFilter: () => void;
   onClearSearch: () => void;
-  hasOlder: boolean;
-  loadingOlder: boolean;
-  onLoadOlder: () => void;
   serverSearchStatus: 'idle' | 'searching' | 'done' | 'error';
   folders: FolderMeta[];
   folderLabels: Record<string, string>;
@@ -137,9 +133,6 @@ export function MailList({
   onCancelSelection,
   onResetFilter,
   onClearSearch,
-  hasOlder,
-  loadingOlder,
-  onLoadOlder,
   serverSearchStatus,
   folders,
   folderLabels,
@@ -187,6 +180,9 @@ export function MailList({
     checkedEmails.every((email) => email.folder === 'spam');
   const emptyFolder: 'trash' | 'spam' | null =
     folder === 'trash' ? 'trash' : folder === 'spam' ? 'spam' : null;
+  // The server can hold messages that are outside the download range.
+  const serverTotal = folders.find((item) => item.id === folder)?.total ?? 0;
+  const canEmptyFolder = emptyFolder !== null && !query && (emails.length > 0 || serverTotal > 0);
   const confirmingEmpty = emptyFolder !== null && confirmEmptyFolder === emptyFolder;
 
   const groups = useMemo(() => {
@@ -222,7 +218,7 @@ export function MailList({
       emptyText = `Searching mail folders for “${query}”.`;
     } else {
       emptyTitle = 'No Messages Found';
-      emptyText = `Nothing matched “${query}”. Try a different name, subject, or label.`;
+      emptyText = `Nothing matched “${query}”. Try a different name or subject.`;
       emptyAction = { label: 'Clear Search', onClick: onClearSearch };
     }
   } else if (filter !== 'all' && counts.all > 0) {
@@ -391,7 +387,7 @@ export function MailList({
               ))}
             </div>
             <div className="list-tools">
-              {emptyFolder && emails.length > 0 && !query && (
+              {canEmptyFolder && (
                 <button
                   type="button"
                   className={cx('empty-folder-btn', confirmingEmpty && 'is-confirming')}
@@ -505,21 +501,11 @@ export function MailList({
                           {email.snippet || 'No preview text.'}
                         </p>
                       )}
-                      {(showFolderTag || email.labels.length > 0) && (
+                      {showFolderTag && (
                         <div className="mail-row-tags">
-                          {showFolderTag && (
-                            <span className="folder-chip">
-                              {folderLabel(email.folder, folderLabels)}
-                            </span>
-                          )}
-                          {email.labels.slice(0, 2).map((label) => (
-                            <span key={label} className={cx('label-chip', `label-${labelSlug(label)}`)}>
-                              {label}
-                            </span>
-                          ))}
-                          {email.labels.length > 2 && (
-                            <span className="label-more">+{email.labels.length - 2}</span>
-                          )}
+                          <span className="folder-chip">
+                            {folderLabel(email.folder, folderLabels)}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -550,18 +536,6 @@ export function MailList({
               })}
             </div>
           ))
-        )}
-        {!query && hasOlder && !selectionMode && (
-          <div className="load-older">
-            <button
-              type="button"
-              className="load-older-btn"
-              onClick={onLoadOlder}
-              disabled={loadingOlder}
-            >
-              {loadingOlder ? 'Loading Older Messages…' : 'Load Older Messages'}
-            </button>
-          </div>
         )}
       </div>
     </section>

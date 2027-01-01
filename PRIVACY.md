@@ -1,0 +1,37 @@
+# Daymail Privacy Policy
+
+**Last updated: 1 January 2027**
+
+Daymail is a mail and calendar app that runs on your PC. The developer has no server for it and receives none of your data. Daymail has no advertising, no usage tracking, and no analytics.
+
+## What Daymail connects to
+
+Daymail connects only to the services you choose:
+
+- **Your mail, calendar, and address book servers**, to sync, send, and change your mail, events, and contacts.
+- **Google or Microsoft**, if you sign in with one of them. You sign in on their own page in your web browser. Daymail gets a sign-in token and not your password.
+- **Servers of remote images**, only when you choose to show the images in a message. The server can then see your IP address and that you opened the message. Daymail blocks these images until you allow them.
+
+Links in messages open in your web browser.
+
+Your provider handles the data on its servers under its own privacy policy.
+
+## What Daymail saves on your PC
+
+- Your account settings. Passwords and sign-in tokens are encrypted with the protection of your Windows account.
+- A copy of your synced messages, events, and contacts, so that Daymail opens quickly. This copy is not encrypted by Daymail.
+- Your app settings.
+
+These files are in the app data folder of your Windows user account.
+
+## How to delete your data
+
+- **Settings → Email Accounts → Remove** deletes an account and its saved mail, events, and contacts from your PC. Your data stays on the server of your provider.
+- When you uninstall the Microsoft Store version, Windows deletes all its data.
+- When you uninstall the version from the installer, delete the `%APPDATA%\Daymail` folder as well.
+
+You can also remove the access of Daymail in the security settings of your Google or Microsoft account.
+
+## Changes and contact
+
+Changes to this policy are published on this page with a new date. For questions, open an issue at <https://github.com/daygle/daymail/issues>.

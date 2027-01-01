@@ -100,9 +100,8 @@ OAuth limits:
 - **Folder email counts:** Open **Settings → Sidebar** and turn on **Show Folder Email Counts** to show a pill with the full server total for each folder, including empty folders, other accounts, and mail older than the download range. The count is stored from the last sync and adjusted after read, move, delete, send, and draft actions. When **Enable Starred Emails** is on, Starred is a view across folders, so its pill shows saved starred mail on this PC and is marked `saved`. A folder whose server total is not known yet also shows `saved`. The setting is off by default. When it is off, pills show unread mail, drafts, and starred mail when starred emails are on.
 - **Reply in a new window:** Open **Settings → Composing** and turn on **Reply in a New Window** to write Reply and Reply All messages in a separate Daymail window. The setting is off by default. Each reply window uses the account that received the message, even if you switch accounts in the main window. Send, Save Draft, and the window close button save or send the message and update the main window. New Message, Forward, and drafts stay in the message panel.
 - Folders synced from your IMAP server: Inbox, Starred, Sent, Drafts, Archive, Spam, Trash, and any custom folders. Nested server folders keep their parent and child order. Select the arrow beside **Inbox** or another folder with children to expand or collapse its child folders. The parent expands on its own when you open a child folder.
-- Search mail by subject, sender, label, or body text (`Ctrl+K`, `Esc` to clear). Daymail checks the messages saved on this PC first, then searches your mail server for matches outside the synced window.
+- Search mail by subject, sender, or body text (`Ctrl+K`, `Esc` to clear). Daymail checks the messages saved on this PC first, then searches your mail server for matches outside the synced window.
 - Remote images in a message are blocked by default. Select **Show Images** in the message to load them for that view.
-- Load older messages on demand with **Load Older Messages** at the bottom of a folder list. Each click loads the next 30 older messages for that folder from the server.
 - All / Unread / Starred filters with live counts.
 - Compose, reply, reply all, and forward in a floating panel that can be minimized or expanded. When **Settings → Composing → Reply in a New Window** is on, Reply and Reply All open in a separate window instead.
 - **Address book:** For password accounts, enter the optional CardDAV address in Account Settings. For Google and Microsoft sign-in accounts, Daymail connects the provider address book after sign-in. Daymail syncs those contacts and saves them on this PC. In To, Cc, or Bcc, type a name or email address to see matching contacts. Press Enter or click a contact to add it. Select the address book button next to To to pick from the list.
@@ -162,13 +161,13 @@ The calendar works only with a CalDAV server. Google sign-in accounts connect to
 - **Background sync and notifications:** Daymail checks every connected account for new mail and calendar changes about 5 seconds after start, then at the interval selected in **Settings** (default: every 1 minute). Interval choices are every 15 seconds, 30 seconds, 1 minute, 5 minutes, 15 minutes, 30 minutes, 1 hour, or **Manual Only**. **Manual Only** turns off the scheduled check; if Instant Mail is also on, new Inbox mail still arrives by IMAP push. Changes apply as soon as you save Settings. Sync keeps running while the window is hidden in the notification area. New mail and calendar changes appear in the account in use without pressing sync, and the account menu updates its unread Inbox counts. When background sync finds new unread Inbox mail, Daymail shows a Windows notification for that account. This works while the window is hidden. Select the notification to open Daymail. One new message shows the sender, subject, and account. Several new messages show a count and a short subject summary. Messages already marked read and old mail do not cause a notification. Errors from a background check are only written to the log; press sync to see an error message.
 - **Instant Mail (IMAP Push):** Instant Mail is on by default. Daymail keeps a live IMAP connection for each account and uses IMAP IDLE on Inbox. When the server reports a new message, Daymail syncs that account and shows the new mail without waiting for the next check. If the connection drops, Daymail reconnects with a short delay. If a server does not support IMAP IDLE, Daymail uses the check interval instead. Turn Instant Mail off in **Settings** to use only the check interval.
 - **Notification area and exit:** By default, the close button hides Daymail to the notification area and the app keeps running. Turn this off in **Settings** to make the close button quit Daymail. **Empty Trash When Daymail Quits** and **Empty Spam When Daymail Quits** are separate settings, and both are off by default. When either is on, Daymail deletes all messages in that folder for every connected account when you quit, waits up to about 12 seconds in total, and then quits even if a server does not answer. Accounts without that folder or with an empty folder are skipped.
-- **Mail sync window:** Daymail syncs the messages that fall inside the download range chosen in **Settings** (default: last 1 month). **All Emails** downloads every message in each enabled folder. Press **Load Older Messages** to load the next 30 older messages for the open folder from the selected date range. A later sync updates the cached list to match the selected range, so messages loaded or found by search outside that range can be removed from the local cache. The account menu unread count is the server's total unseen Inbox count. Read, move, and delete actions adjust the stored count, and each sync refreshes it from the server.
+- **Mail sync window:** Daymail syncs the messages that fall inside the download range chosen in **Settings** (default: last 1 month). **All Emails** downloads every message in each enabled folder. A later sync updates the cached list to match the selected range, so messages found by search outside that range can be removed from the local cache. The account menu unread count is the server's total unseen Inbox count. Read, move, and delete actions adjust the stored count, and each sync refreshes it from the server.
 - **Calendar sync window:** repeating events are expanded from 365 days before today to 730 days after today.
 - **Folders:** Daymail uses the server's special-use folders when available, and otherwise matches folders by name. Archive, Sent, and Drafts are created on the server when a message needs them. Trash must exist on the server. **Settings → Synchronisation** limits local sync to the folders you choose for each account. Inbox always stays in sync. A folder you turn off is not downloaded, its local cached messages and sync history are deleted, and it is hidden from the folder list and Move menus. Mail on the server is not changed. If a custom child folder is on, its parent folder also stays visible and in sync so the folder tree keeps its shape.
 - **Sending:** After a successful SMTP send, a copy is saved to the Sent folder on the server. If that copy cannot be saved, the message is still sent and a warning is shown.
 - **OAuth tokens:** Access tokens are refreshed in the main process before they expire. If a provider revokes the sign-in or the refresh token is no longer valid, Daymail shows an error and asks you to sign in again in Account Settings.
 - **TLS:** Certificate checks are on by default. Unencrypted IMAP and SMTP are not supported. Ports without SSL/TLS use mandatory STARTTLS on both IMAP and SMTP.
-- **Attachments:** Each attachment can be up to 1 MB, with 2.5 MB total per message. Daymail enforces these limits in the app window and again before it sends a message or saves a draft. Attachments in received messages are downloaded from the server when you open the file.
+- **Attachments:** All files in one message can be up to 20 MB together. Open **Settings → Composing → Maximum Attachment Size** to choose 5, 10, 20, 25, 50, or 100 MB. Your mail server and the server of the recipient have their own limits, and Daymail says so when your server refuses a message because of its size. Daymail enforces its limit in the app window and again before it sends a message or saves a draft. Attachments in received messages are downloaded from the server when you open the file.
 - **Search:** Search checks the messages saved on this PC and then asks the IMAP server. The server search covers all folders except Spam and Trash, including messages outside the synced window. Daymail downloads up to 60 matching messages that are not saved yet and keeps them in the account cache. If the server cannot be reached, Daymail shows the saved matches and a note that the server search failed.
 - **Repeating events:** If you edit or delete one occurrence of a repeating event, Daymail saves that change as a single changed occurrence (`RECURRENCE-ID`) or an excluded date (`EXDATE`) on the server. Choose **All Events in Series** in the event editor to edit or delete the whole series. To move one occurrence to another calendar, keep **This Event** selected and pick the other calendar; Daymail adds an excluded date to the old series and saves a separate event in the new calendar. Changing the date or time of a whole series shifts the series by that amount and keeps its repeat rule; existing changed occurrences keep their own times. The shift keeps the event's time zone and its local clock time across daylight-saving changes. Overrides keep their own times when you edit the whole series.
 - **All-day events:** Multi-day all-day events show on every day from the start date to the last day, in Month, Week, Agenda, and the mini calendar. The event editor has a **Last Day** field for all-day events, and Daymail saves the day after it as the exclusive end date (`DTEND`).
@@ -207,6 +206,12 @@ Run all checks with the build. This runs the typecheck and Vite build, the focus
 npm test
 ```
 
+Run only the checks for failures that could lose or leak data (refused server changes, damaged files, removed accounts, forged sign-in responses, and blocked remote images):
+
+```bash
+npm run test:reliability
+```
+
 Run only the saved regression suite:
 
 ```bash
@@ -239,15 +244,19 @@ npm run dist:win
 
 The installer is written to `release/Daymail-Setup-1.0.0.exe`. An unpacked app is also created under `release/win-unpacked/`.
 
-A ready-to-run portable build is available at `release/Daymail-1.0.0-win-x64-portable.zip`. Unzip it and run `Daymail.exe`; no installation is needed. The portable build does not create a Desktop shortcut by itself. Use **Settings → Desktop Shortcut → Create Shortcut** in the Windows app.
+`release/win-unpacked/Daymail.exe` runs without an installation. It does not create a Desktop shortcut by itself. Use **Settings → Desktop Shortcut → Create Shortcut** in the Windows app.
 
 Notes:
 - Build on Windows for the most reliable result. On Linux, Wine is required to build the NSIS installer.
 - The packaging step writes an unpacked Windows app to `release/win-unpacked/` before the installer step.
 - The installer is not code-signed. Windows SmartScreen can show a warning until you sign it with your own certificate.
-- The portable build registers Daymail as a mail app for the current user when Daymail starts. Use **Settings → Set Daymail as Default** to open Windows Default apps and choose Daymail under Mail.
+- The unpacked app registers Daymail as a mail app for the current user when Daymail starts. Use **Settings → Set Daymail as Default** to open Windows Default apps and choose Daymail under Mail.
 - Windows does not let apps set themselves as the default mail app without the user's choice. The Daymail installer and app add Daymail to the Windows mail app list and register the `mailto:` handler.
 - `npm run dist:dir` creates an unpacked app for the current platform.
+
+## Publish on the Microsoft Store
+
+Push a version tag such as `v1.0.0`. The release workflow in GitHub Actions then builds the package for Partner Center. [RELEASE.md](RELEASE.md) has the one-time setup and all steps. [STORE-LISTING.md](STORE-LISTING.md) has the listing text, and [PRIVACY.md](PRIVACY.md) is the privacy policy.
 
 ## Project layout
 
@@ -255,6 +264,7 @@ Notes:
 electron/            Electron main process, preload bridge, and server services
   main.cjs           Window setup, notification area icon, and app lifecycle
   mailto.cjs         Mailto link parsing and Windows mail app registration
+  startup.cjs        Start with Windows and the Desktop shortcut
   preload.cjs        Safe IPC bridge exposed as window.daymail
   ipc-handlers.cjs   IPC channel handlers
   account-store.cjs  Encrypted account list and per-account cache storage
@@ -265,11 +275,16 @@ electron/            Electron main process, preload bridge, and server services
   oauth-service.cjs  OAuth app settings, browser sign-in, token refresh
   background-sync.cjs Mail check timer, reminder timer, IMAP push watchers, and notifications
   calendar-reminders.cjs Calendar reminder timing and due checks
-  calendar-notifications.cjs Calendar reminder notification text and display
+  calendar-notifications.cjs Calendar reminder notification text
+  mail-notifications.cjs New-mail notification text
+  notifications.cjs  Shows a Windows notification for mail and calendar
+  tray-status.cjs    Unread count on the notification area icon and the taskbar
   imap-idle.cjs      Live IMAP IDLE Inbox watcher with reconnect
   mail-service.cjs   IMAP sync, SMTP send, auto-reply send, drafts, flags, moves, attachments
   out-of-office.cjs  Out-of-office auto-reply checks and sent-sender state
   caldav-service.cjs CalDAV sync, ICS parsing, event and calendar writes
+  carddav-service.cjs CardDAV, Google, and Microsoft address book sync
+  html-text.cjs      Conversion between HTML and plain text
   errors.cjs         Friendly, redacted error messages
 src/                 React app
   components/        Mail, calendar, compose, onboarding, modal, toast UI
@@ -278,8 +293,11 @@ src/                 React app
   ComposeWindow.tsx  Separate Reply and Reply All window
   styles/            Base, sidebar, mail, calendar, overlay, welcome, responsive CSS
 public/              Favicon
-build/               App icons and Windows installer resources
-test/                Saved regression suite, local test servers, and test fixtures
+build/               App icons, Windows installer resources, and Store package assets
+scripts/             Microsoft Store package build and checks
+store/               Logo for the Store listing
+.github/             Windows CI, Store release, and workflow maintenance
+test/                Regression and reliability suites, local test servers, and test fixtures
 ```
 
 ## Tech stack

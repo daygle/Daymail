@@ -6,6 +6,14 @@ const LOGIN_ITEM_NAME = 'Daymail';
 const SHORTCUT_FILE_NAME = 'Daymail.lnk';
 const APP_USER_MODEL_ID = 'studio.daymail.app';
 
+/**
+ * True in the Microsoft Store package. Windows keeps its registry writes private
+ * to the package, so startup and mailto come from the package manifest instead.
+ */
+function isStoreApp() {
+  return Boolean(process.windowsStore);
+}
+
 function normalizeAppPath(argv, platform) {
   const raw = Array.isArray(argv) && argv[1] ? String(argv[1]) : '';
   if (!raw) return '';
@@ -35,7 +43,8 @@ function buildLoginItemSettings({
 
 function applyStartWithWindows(app, enabled, options = {}) {
   const platform = options.platform || process.platform;
-  if (platform !== 'win32') return { supported: false, applied: false };
+  const storeApp = options.storeApp !== undefined ? options.storeApp : isStoreApp();
+  if (platform !== 'win32' || storeApp) return { supported: false, applied: false };
   if (!app || typeof app.setLoginItemSettings !== 'function') {
     throw new Error('Daymail could not change the Windows startup setting.');
   }
@@ -76,8 +85,13 @@ function shortcutExists(shell, linkPath) {
   }
 }
 
-function getDesktopShortcutStatus({ app, shell, platform = process.platform } = {}) {
-  if (platform !== 'win32') return { supported: false, exists: false, path: '' };
+function getDesktopShortcutStatus({
+  app,
+  shell,
+  platform = process.platform,
+  storeApp = isStoreApp(),
+} = {}) {
+  if (platform !== 'win32' || storeApp) return { supported: false, exists: false, path: '' };
   const linkPath = desktopShortcutPath(app, platform);
   return {
     supported: true,
@@ -95,8 +109,11 @@ function createDesktopShortcut({
   defaultApp = false,
   argv = process.argv,
   appPath = '',
+  storeApp = isStoreApp(),
 } = {}) {
-  if (platform !== 'win32') return { supported: false, created: false, exists: false, path: '' };
+  if (platform !== 'win32' || storeApp) {
+    return { supported: false, created: false, exists: false, path: '' };
+  }
   if (!app || typeof app.getPath !== 'function' || !shell || typeof shell.writeShortcutLink !== 'function') {
     throw new Error('Daymail could not create the desktop shortcut.');
   }
@@ -124,11 +141,9 @@ function createDesktopShortcut({
 }
 
 module.exports = {
-  LOGIN_ITEM_NAME,
-  SHORTCUT_FILE_NAME,
+  isStoreApp,
   buildLoginItemSettings,
   applyStartWithWindows,
-  desktopShortcutPath,
   getDesktopShortcutStatus,
   createDesktopShortcut,
 };

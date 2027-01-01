@@ -341,6 +341,7 @@ async function startCaldavServer({ users = {}, bearerUser = 'oauth@daymail.test'
     return responseXml(path, '', 'HTTP/1.1 404 Not Found');
   }
 
+  let reportsFail = false;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const path = url.pathname;
@@ -363,6 +364,10 @@ async function startCaldavServer({ users = {}, bearerUser = 'oauth@daymail.test'
     }
     if (!user) {
       empty(res, 401, { 'WWW-Authenticate': 'Basic realm="Daymail Test"' });
+      return;
+    }
+    if (method === 'REPORT' && reportsFail) {
+      empty(res, 500);
       return;
     }
     if (method === 'OPTIONS') {
@@ -634,6 +639,9 @@ async function startCaldavServer({ users = {}, bearerUser = 'oauth@daymail.test'
     removeContact,
     getContacts,
     allowBearer,
+    failReports: (fail) => {
+      reportsFail = Boolean(fail);
+    },
     close: () => new Promise((done) => server.close(() => done())),
   };
 }

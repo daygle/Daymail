@@ -9,6 +9,7 @@ const oauth = require('./oauth-service.cjs');
 const settingsStore = require('./settings-store.cjs');
 const { cleanFolderRoles, resolveServerCredentials } = require('./account-config.cjs');
 const { createAccountQueue } = require('./account-queue.cjs');
+const { htmlToText, textToHtml } = require('./html-text.cjs');
 
 const ROLE_IDS = ['sent', 'drafts', 'archive', 'spam', 'trash'];
 const ROLE_LABELS = {
@@ -37,13 +38,13 @@ const NAME_FALLBACKS = {
 const CREATABLE_FOLDERS = { archive: 'Archive', sent: 'Sent', drafts: 'Drafts' };
 const DOWNLOAD_RANGE_MONTHS = { '1m': 1, '2m': 2, '3m': 3, '6m': 6 };
 const RANGE_FETCH_BATCH = 200;
-const OLDER_PAGE_SIZE = 30;
 const SEARCH_FETCH_LIMIT = 60;
 const SEARCH_PER_FOLDER = 60;
 
-const MAX_ATTACHMENT_FILE_BYTES = 1024 * 1024;
-const MAX_TOTAL_ATTACHMENT_BYTES = Math.floor(2.5 * 1024 * 1024);
 const MAX_ATTACHMENTS = 50;
+// A server can need minutes to check a large message after the upload.
+const LARGE_MESSAGE_BYTES = 5 * 1024 * 1024;
+const LARGE_MESSAGE_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_INLINE_IMAGE_BYTES = 512 * 1024;
 const MAX_INLINE_IMAGE_TOTAL_BYTES = 2 * 1024 * 1024;
 
@@ -89,10 +90,48 @@ function cutoffForDownloadRange(range, now = Date.now()) {
 async function searchRangeUids(client, range, cutoff, exists) {
   if (exists <= 0) return [];
   const query = range === 'all' ? { all: true } : { since: cutoff };
+  return (await searchUids(client, query)).sort((a, b) => a - b);
+}
+
+/**
+ * ImapFlow reports a refused command by returning false instead of throwing.
+ * Callers must not treat a refusal as success or as an empty result.
+ */
+function requireAccepted(result, message) {
+  if (!result) throw new Error(message);
+  return result;
+}
+
+async function searchUids(client, query) {
   const found = await client.search(query, { uid: true });
-  return Array.isArray(found)
-    ? found.filter((uid) => typeof uid === 'number').sort((a, b) => a - b)
-    : [];
+  if (!Array.isArray(found)) {
+    throw new Error('The mail server did not accept the message search.');
+  }
+  return found.filter((uid) => typeof uid === 'number');
+}
+
+async function moveUids(client, uids, destination) {
+  return requireAccepted(
+    await client.messageMove(uids.join(','), destination, { uid: true }),
+    'The mail server did not move the messages.',
+  );
+}
+
+async function deleteUids(client, uids) {
+  requireAccepted(
+    await client.messageDelete(uids.join(','), { uid: true }),
+    'The mail server did not delete the messages.',
+  );
+}
+
+async function setServerFlag(client, uids, flag, enabled) {
+  const range = uids.join(',');
+  requireAccepted(
+    enabled
+      ? await client.messageFlagsAdd(range, [flag], { uid: true })
+      : await client.messageFlagsRemove(range, [flag], { uid: true }),
+    'The mail server did not save the message change.',
+  );
 }
 
 async function fetchMetasByUids(client, uids) {
@@ -626,7 +665,6 @@ function folderMutationResult(accountId, cache, extra = {}) {
   return {
     folders: cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [],
     emails: sortedUiEmails(cache),
-    hasOlder: hasOlderMap(cache),
     account: store.getPublicAccount(accountId),
     ...extra,
   };
@@ -683,7 +721,12 @@ async function createFolderUnlocked(payload = {}) {
   }
 }
 
-async function renameFolderUnlocked(payload = {}) {
+/**
+ * Rename a custom folder on the server, then carry its cached mail, favourites,
+ * rules, and roles over to the new path. `planTarget` returns the new name and
+ * path, or throws when the change is not allowed.
+ */
+async function relocateFolder(payload, verb, planTarget) {
   const account = requireAccount(payload.accountId);
   const cache = await loadMailCache(account.id);
   const client = await createImapClient(account);
@@ -694,16 +737,13 @@ async function renameFolderUnlocked(payload = {}) {
     oldMap.syncFolders = Array.isArray(account.syncFolders) ? [...account.syncFolders] : null;
     const delimiter = oldMap.delimiter || '/';
     const custom = customFolderFromMap(oldMap, payload.id);
-    const name = validateFolderName(payload.name, delimiter);
-    if (name === custom.name) throw new Error('Enter a different folder name.');
-    const parentPath = custom.parent ? folderPathFromMap(oldMap, custom.parent) : '';
-    const targetPath = parentPath ? `${parentPath}${delimiter}${name}` : name;
+    const { name, targetPath } = planTarget(oldMap, custom, delimiter);
     assertFolderPathFree(oldMap, targetPath, delimiter, custom.path);
     let info;
     try {
       info = await client.mailboxRename(custom.path, targetPath);
     } catch (error) {
-      throw folderActionError(error, 'rename', name);
+      throw folderActionError(error, verb, name);
     }
     const actualPath = info && info.newPath ? info.newPath : targetPath;
     const freshList = await client.list();
@@ -737,19 +777,21 @@ async function renameFolderUnlocked(payload = {}) {
   }
 }
 
-async function moveFolderUnlocked(payload = {}) {
-  const account = requireAccount(payload.accountId);
-  const cache = await loadMailCache(account.id);
-  const client = await createImapClient(account);
-  await client.connect();
-  try {
-    const beforeList = await client.list();
-    const oldMap = buildFolderMap(beforeList, account.folderRoles);
-    oldMap.syncFolders = Array.isArray(account.syncFolders) ? [...account.syncFolders] : null;
-    const delimiter = oldMap.delimiter || '/';
-    const custom = customFolderFromMap(oldMap, payload.id);
-    const parentId = payload.parentId || '';
-    const parentPath = parentId ? folderPathFromMap(oldMap, parentId) : '';
+function renameFolderUnlocked(payload = {}) {
+  return relocateFolder(payload, 'rename', (_map, custom, delimiter) => {
+    const name = validateFolderName(payload.name, delimiter);
+    if (name === custom.name) throw new Error('Enter a different folder name.');
+    // Use the real path, not the shown parent: a parent that cannot be selected
+    // is not in the folder map, and the folder must stay inside it.
+    const parentEnd = custom.path.lastIndexOf(delimiter);
+    const parentPath = parentEnd > 0 ? custom.path.slice(0, parentEnd) : '';
+    return { name, targetPath: parentPath ? `${parentPath}${delimiter}${name}` : name };
+  });
+}
+
+function moveFolderUnlocked(payload = {}) {
+  return relocateFolder(payload, 'move', (map, custom, delimiter) => {
+    const parentPath = payload.parentId ? folderPathFromMap(map, payload.parentId) : '';
     if (parentPath && folderPathIsWithin(parentPath, custom.path, delimiter)) {
       throw new Error('A folder cannot be moved into itself or one of its subfolders.');
     }
@@ -757,43 +799,8 @@ async function moveFolderUnlocked(payload = {}) {
     if (targetPath.toLowerCase() === custom.path.toLowerCase()) {
       throw new Error('The folder is already in that location.');
     }
-    assertFolderPathFree(oldMap, targetPath, delimiter, custom.path);
-    let info;
-    try {
-      info = await client.mailboxRename(custom.path, targetPath);
-    } catch (error) {
-      throw folderActionError(error, 'move', custom.name);
-    }
-    const actualPath = info && info.newPath ? info.newPath : targetPath;
-    const freshList = await client.list();
-    const newMap = buildFolderMap(freshList, account.folderRoles);
-    const renamedFolders = reconcileRenamedFolder(
-      cache,
-      oldMap,
-      newMap,
-      custom.path,
-      actualPath,
-      delimiter,
-    );
-    const updatedAccount = store.updateFolderReferences(
-      account.id,
-      custom.path,
-      actualPath,
-      delimiter,
-    );
-    newMap.syncFolders = Array.isArray(updatedAccount.syncFolders)
-      ? [...updatedAccount.syncFolders]
-      : null;
-    cache.folderMap = newMap;
-    await saveMailCache(account.id, cache);
-    return folderMutationResult(account.id, cache, {
-      account: updatedAccount,
-      folderId: renamedFolders[custom.id] || folderIdForPathInsensitive(actualPath, newMap),
-      renamedFolders,
-    });
-  } finally {
-    await closeImap(client);
-  }
+    return { name: custom.name, targetPath };
+  });
 }
 
 async function deleteFolderUnlocked(payload = {}) {
@@ -880,45 +887,6 @@ async function deleteFolderUnlocked(payload = {}) {
 // ---------------------------------------------------------------------------
 // Message formatting
 // ---------------------------------------------------------------------------
-
-function escapeHtml(value) {
-  return String(value || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-function textToHtml(text) {
-  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
-  if (!clean) return '';
-  return clean
-    .split(/\n{2,}/)
-    .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`)
-    .join('');
-}
-
-function stripHtml(html) {
-  return String(html || '')
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'");
-}
-
-function htmlToText(html) {
-  return stripHtml(String(html || '').replace(/<br\s*\/?>/gi, '\n'))
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
 
 function makeSnippet(text) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
@@ -1033,7 +1001,7 @@ async function parseRaw(raw) {
   const html = inlineCidImages(parsed.html ? String(parsed.html) : '', parsed.attachments || []);
   const text = parsed.text || '';
   const body = html || textToHtml(text) || '<p class="email-empty">This message has no content.</p>';
-  const snippet = makeSnippet(text || stripHtml(html)) || '(no preview)';
+  const snippet = makeSnippet(text || htmlToText(html)) || '(no preview)';
   const attachments = (parsed.attachments || [])
     .map((attachment, index) => ({ attachment, index }))
     .filter(
@@ -1084,7 +1052,6 @@ function makeRecord({
     timestamp,
     read: Boolean(read),
     starred: Boolean(starred),
-    labels: [],
     attachments: parsed.attachments,
     _loc: {
       path,
@@ -1128,7 +1095,6 @@ function toUiEmail(record) {
     timestamp: record.timestamp,
     read: Boolean(record.read),
     starred: Boolean(record.starred),
-    labels: record.labels || [],
     attachments: record.attachments || [],
   };
   if (record.cc && record.cc.length > 0) email.cc = record.cc;
@@ -1176,7 +1142,11 @@ async function createImapClient(account, overrides = {}) {
   if (account.allowSelfSigned) {
     options.tls = { rejectUnauthorized: false };
   }
-  return new ImapFlow({ ...options, ...(overrides || {}) });
+  const client = new ImapFlow({ ...options, ...overrides });
+  // A dropped connection also emits 'error'. Without a listener Node treats it
+  // as an uncaught exception. The pending command still rejects for the caller.
+  client.on('error', () => undefined);
+  return client;
 }
 
 async function closeImap(client) {
@@ -1192,7 +1162,7 @@ async function closeImap(client) {
   }
 }
 
-async function createSmtpTransport(account) {
+async function createSmtpTransport(account, messageBytes = 0) {
   return nodemailer.createTransport({
     host: account.smtp.host,
     port: account.smtp.port,
@@ -1202,7 +1172,7 @@ async function createSmtpTransport(account) {
     ...(account.allowSelfSigned ? { tls: { rejectUnauthorized: false } } : {}),
     connectionTimeout: 20000,
     greetingTimeout: 15000,
-    socketTimeout: 45000,
+    socketTimeout: messageBytes > LARGE_MESSAGE_BYTES ? LARGE_MESSAGE_TIMEOUT_MS : 45000,
     logger: false,
     debug: false,
   });
@@ -1279,7 +1249,7 @@ async function deleteRecordOnServer(client, cache, record) {
   const lock = await client.getMailboxLock(path);
   try {
     const items = await resolveUids(client, cache, [record], path);
-    await client.messageDelete(String(items[0].uid), { uid: true });
+    await deleteUids(client, [items[0].uid]);
   } finally {
     lock.release();
   }
@@ -1300,10 +1270,10 @@ async function appendRaw(client, path, raw, flags) {
 
 function parseDataUrl(dataUrl) {
   if (typeof dataUrl !== 'string') return null;
-  const match = dataUrl.match(/^data:([^,]*),(.*)$/s);
-  if (!match) return null;
-  const header = match[1];
-  const payload = match[2];
+  const comma = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:') || comma < 0) return null;
+  const header = dataUrl.slice(5, comma);
+  const payload = dataUrl.slice(comma + 1);
   if (/;base64$/i.test(header)) return Buffer.from(payload, 'base64');
   try {
     return Buffer.from(decodeURIComponent(payload), 'utf8');
@@ -1313,7 +1283,9 @@ function parseDataUrl(dataUrl) {
 }
 
 function hasMissingAttachmentData(payload) {
-  return (payload.attachments || []).some((attachment) => !parseDataUrl(attachment.dataUrl));
+  return (payload.attachments || []).some(
+    (attachment) => !attachment || !String(attachment.dataUrl || '').startsWith('data:'),
+  );
 }
 
 async function loadAttachmentContents(account, emailId, existingClient) {
@@ -1352,6 +1324,7 @@ async function resolveOutgoingAttachments(account, payload, client) {
   if (rawAttachments.length > MAX_ATTACHMENTS) {
     throw new Error(`Attach up to ${MAX_ATTACHMENTS} files to one message.`);
   }
+  const { maxAttachmentMb } = settingsStore.getSettings();
   let draftAttachments = null;
   let totalBytes = 0;
   const out = [];
@@ -1373,12 +1346,11 @@ async function resolveOutgoingAttachments(account, payload, client) {
         `Attachment "${name}" is not available. Remove it and attach the file again.`,
       );
     }
-    if (content.length > MAX_ATTACHMENT_FILE_BYTES) {
-      throw new Error(`Attachment "${name}" is larger than 1 MB. Choose a smaller file.`);
-    }
     totalBytes += content.length;
-    if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
-      throw new Error('Attachments can total up to 2.5 MB per message. Remove a file or choose smaller files.');
+    if (totalBytes > maxAttachmentMb * 1024 * 1024) {
+      throw new Error(
+        `The attachments are larger than ${maxAttachmentMb} MB in total. Remove a file, or raise Maximum Attachment Size in Settings.`,
+      );
     }
     out.push({
       name,
@@ -1399,7 +1371,7 @@ async function buildRawMessage(account, payload, { includeBcc, messageId, client
   const builder = nodemailer.createTransport({
     streamTransport: true,
     buffer: true,
-    newline: 'unix',
+    newline: 'windows',
   });
   const attachments = await resolveOutgoingAttachments(account, payload, client);
   const message = {
@@ -1434,14 +1406,6 @@ function generateMessageId(account) {
 // Public operations: sync, cache, flags, move, delete, attachments
 // ---------------------------------------------------------------------------
 
-function hasOlderMap(cache) {
-  const map = {};
-  for (const [folderId, state] of Object.entries(cache.folderState || {})) {
-    if (state && typeof state.hasOlder === 'boolean') map[folderId] = state.hasOlder;
-  }
-  return map;
-}
-
 function findMatchingRule(rules, record) {
   for (const rule of Array.isArray(rules) ? rules : []) {
     if (!rule || typeof rule !== 'object') continue;
@@ -1464,12 +1428,22 @@ function findMatchingRule(rules, record) {
   return null;
 }
 
+/**
+ * Download messages and add them to the cache. Returns the new records and the
+ * UIDs that could not be downloaded.
+ */
 async function storeNewMetas(client, cache, { folderId, path, uidValidity }, metas) {
   const added = [];
-  const byMessageId = new Map();
+  const failedUids = [];
+  // Records without a known UID, such as after an APPEND or MOVE that did not
+  // report one. Two messages with their own UIDs can share a Message-ID.
+  const unplaced = new Map();
   for (const item of Object.values(cache.emails)) {
     if (!item || !item._messageId || item.folder !== folderId) continue;
-    if (!byMessageId.has(item._messageId)) byMessageId.set(item._messageId, item);
+    const loc = item._loc || {};
+    const placed =
+      typeof loc.uid === 'number' && (!loc.uidValidity || loc.uidValidity === uidValidity);
+    if (!placed && !unplaced.has(item._messageId)) unplaced.set(item._messageId, item);
   }
   for (let index = 0; index < metas.length; index += 8) {
     const chunk = metas.slice(index, index + 8);
@@ -1487,7 +1461,10 @@ async function storeNewMetas(client, cache, { folderId, path, uidValidity }, met
     }
     for (const meta of chunk) {
       const source = found.get(meta.uid);
-      if (!source) continue;
+      if (!source) {
+        failedUids.push(meta.uid);
+        continue;
+      }
       const flags = meta.flags || new Set();
       let record;
       try {
@@ -1504,22 +1481,20 @@ async function storeNewMetas(client, cache, { folderId, path, uidValidity }, met
         console.warn('Daymail could not parse a message:', error.message);
         continue;
       }
-      // The same message may already be cached after an APPEND, MOVE, or search.
-      const duplicate = record._messageId ? byMessageId.get(record._messageId) : null;
+      const duplicate = record._messageId ? unplaced.get(record._messageId) : null;
       if (duplicate) {
+        unplaced.delete(record._messageId);
         duplicate._loc = record._loc;
         duplicate.read = record.read;
         duplicate.starred = record.starred;
       } else {
         cache.emails[record.id] = record;
-        if (record._messageId) byMessageId.set(record._messageId, record);
         added.push(record);
       }
     }
   }
-  return added;
+  return { added, failedUids };
 }
-
 
 async function syncMailUnlocked(account) {
   const cache = await loadMailCache(account.id);
@@ -1583,8 +1558,7 @@ async function syncMailUnlocked(account) {
           Boolean(previousState) &&
           sameRange &&
           previousMax == null &&
-          previousMin == null &&
-          previousState.cursorUid == null;
+          previousMin == null;
 
         // Drop cached records whose UIDVALIDITY changed for this mailbox path.
         for (const [id, record] of Object.entries(cache.emails)) {
@@ -1659,13 +1633,30 @@ async function syncMailUnlocked(account) {
           }
         }
 
-        const addedRecords = await storeNewMetas(
+        const { added: addedRecords, failedUids } = await storeNewMetas(
           client,
           cache,
           { folderId: target.id, path: target.path, uidValidity },
           newMessages,
         );
-        if (target.id === 'inbox' && sameValidity && previousState) {
+        if (failedUids.length === 0) {
+          // Every message in range is cached now. A record that still has no UID
+          // is outside the range or gone from the server.
+          for (const [id, record] of Object.entries(cache.emails)) {
+            const loc = record._loc;
+            if (loc && loc.path === target.path && typeof loc.uid !== 'number') {
+              delete cache.emails[id];
+            }
+          }
+        }
+        let movedByRules = 0;
+        if (target.id === 'inbox' && sameValidity) {
+          // Keep new mail that failed to download above the saved maximum, so the
+          // next sync still runs rules and notifications for it.
+          for (const uid of failedUids) {
+            const isNewArrival = previousMax != null ? uid > previousMax : wasEmpty;
+            if (isNewArrival && windowMaxUid >= uid) windowMaxUid = uid - 1;
+          }
           const arrivalRecords = [];
           for (const record of addedRecords) {
             const uid =
@@ -1716,14 +1707,14 @@ async function syncMailUnlocked(account) {
               const destinationFolder = folderIdForPath(destination.path, map);
               if (!destination.path || destinationFolder === 'inbox') continue;
               try {
-                const result = await client.messageMove(
-                  records.map((record) => record._loc.uid).join(','),
+                const result = await moveUids(
+                  client,
+                  records.map((record) => record._loc.uid),
                   destination.path,
-                  { uid: true },
                 );
                 const movedValidity =
-                  result && result.uidValidity != null ? result.uidValidity.toString() : null;
-                const uidMap = result && result.uidMap ? result.uidMap : null;
+                  result.uidValidity != null ? result.uidValidity.toString() : null;
+                const uidMap = result.uidMap || null;
                 for (const record of records) {
                   const oldUid = record._loc.uid;
                   const mappedUid = uidMap ? uidMap.get(oldUid) : undefined;
@@ -1735,6 +1726,7 @@ async function syncMailUnlocked(account) {
                   record.folder = destinationFolder;
                   movedIds.add(record.id);
                 }
+                adjustFolderServerTotal(cache, destinationFolder, records.length);
                 await saveMailCache(account.id, cache);
               } catch (error) {
                 console.warn(
@@ -1747,16 +1739,15 @@ async function syncMailUnlocked(account) {
           for (const record of arrivalRecords) {
             if (!record.read && !movedIds.has(record.id)) newInbox.push(record);
           }
+          movedByRules = movedIds.size;
         }
 
         cache.folderState[target.id] = {
           uidValidity,
-          cursorUid: windowMinUid,
           windowMinUid,
           windowMaxUid,
-          hasOlder: false,
           downloadRange,
-          serverTotal,
+          serverTotal: Math.max(0, serverTotal - movedByRules),
         };
       } finally {
         lock.release();
@@ -1792,7 +1783,6 @@ async function syncMailUnlocked(account) {
     return {
       folders: foldersFromMap(map, cache),
       emails: sortedUiEmails(cache),
-      hasOlder: hasOlderMap(cache),
       newInbox: newInboxMessages,
     };
   } finally {
@@ -1817,7 +1807,6 @@ async function getCachedMail(accountId) {
   return {
     folders: cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [],
     emails: sortedUiEmails(cache),
-    hasOlder: hasOlderMap(cache),
   };
 }
 
@@ -1908,135 +1897,10 @@ async function matchCachedEmails(accountId, cache, query) {
     if (!record || record.folder === 'trash' || record.folder === 'spam') continue;
     const bodyText = await cachedSearchBodyText(accountId, record);
     const haystack =
-      `${record.subject || ''} ${record.from?.name || ''} ${record.from?.email || ''} ${record.snippet || ''} ${(record.labels || []).join(' ')} ${bodyText}`.toLowerCase();
+      `${record.subject || ''} ${record.from?.name || ''} ${record.from?.email || ''} ${record.snippet || ''} ${bodyText}`.toLowerCase();
     if (haystack.includes(needle)) matchedIds.push(record.id);
   }
   return matchedIds;
-}
-
-async function loadOlderUnlocked({ folder, accountId } = {}) {
-  const account = requireAccount(accountId);
-  const cache = await loadMailCache(account.id);
-  const listResult = () => ({
-    folders: cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [],
-    emails: sortedUiEmails(cache),
-    hasOlder: hasOlderMap(cache),
-  });
-  if (!folder || folder === 'starred') return listResult();
-  const map = cache.folderMap;
-  const path = folder === 'inbox' ? (map?.inbox || 'INBOX') : pathForFolderId(folder, map);
-  if (!path) throw new Error('That folder is no longer on the server.');
-  const downloadRange = getDownloadRange();
-  const cutoff = cutoffForDownloadRange(downloadRange);
-  const client = await createImapClient(account);
-  await client.connect();
-  try {
-    const lock = await client.getMailboxLock(path);
-    try {
-      const mailbox = client.mailbox;
-      const uidValidity = mailbox.uidValidity != null ? mailbox.uidValidity.toString() : '';
-      const exists = mailbox.exists || 0;
-      const serverTotal = Math.max(0, Math.floor(exists));
-      const state = cache.folderState[folder];
-      const sameValidity = Boolean(state && state.uidValidity === uidValidity);
-      let cursorUid = sameValidity && typeof state.cursorUid === 'number' ? state.cursorUid : null;
-
-      if (!sameValidity) {
-        // Drop records from a mailbox with another UIDVALIDITY.
-        for (const [id, record] of Object.entries(cache.emails)) {
-          const loc = record._loc;
-          if (
-            loc &&
-            loc.path === path &&
-            loc.uidValidity &&
-            uidValidity &&
-            loc.uidValidity !== uidValidity
-          ) {
-            delete cache.emails[id];
-          }
-        }
-      }
-      if (cursorUid == null) {
-        // Fallback for a cache made before paging state existed.
-        const localUids = Object.values(cache.emails)
-          .filter(
-            (record) =>
-              record._loc &&
-              record._loc.path === path &&
-              typeof record._loc.uid === 'number' &&
-              (!record._loc.uidValidity ||
-                !uidValidity ||
-                record._loc.uidValidity === uidValidity),
-          )
-          .map((record) => record._loc.uid);
-        if (localUids.length > 0) cursorUid = Math.min(...localUids);
-      }
-      if (cursorUid == null) {
-        cache.folderState[folder] = {
-          uidValidity,
-          cursorUid: null,
-          windowMinUid:
-            sameValidity && typeof state.windowMinUid === 'number' ? state.windowMinUid : null,
-          windowMaxUid:
-            sameValidity && typeof state.windowMaxUid === 'number' ? state.windowMaxUid : null,
-          hasOlder: false,
-          downloadRange,
-          serverTotal,
-        };
-        await saveMailCache(account.id, cache);
-        return listResult();
-      }
-
-      const serverUids = await searchRangeUids(client, downloadRange, cutoff, exists);
-      const cachedUids = new Set();
-      for (const record of Object.values(cache.emails)) {
-        const loc = record._loc;
-        if (!loc || loc.path !== path) continue;
-        if (loc.uidValidity && uidValidity && loc.uidValidity !== uidValidity) continue;
-        if (typeof loc.uid === 'number') cachedUids.add(loc.uid);
-      }
-
-      const missing = serverUids.filter((uid) => uid < cursorUid && !cachedUids.has(uid));
-      const batch = missing.slice(-OLDER_PAGE_SIZE);
-      const hasOlder = missing.length > batch.length;
-      let nextCursor = cursorUid;
-      if (batch.length > 0) {
-        nextCursor = batch[0];
-        const metas = [];
-        for await (const meta of client.fetch(
-          batch.join(','),
-          { uid: true, flags: true, internalDate: true, size: true },
-          { uid: true },
-        )) {
-          metas.push(meta);
-        }
-        metas.sort((a, b) => a.uid - b.uid);
-        await storeNewMetas(
-          client,
-          cache,
-          { folderId: folder, path, uidValidity },
-          metas,
-        );
-      }
-      cache.folderState[folder] = {
-        uidValidity,
-        cursorUid: nextCursor,
-        windowMinUid:
-          sameValidity && typeof state.windowMinUid === 'number' ? state.windowMinUid : null,
-        windowMaxUid:
-          sameValidity && typeof state.windowMaxUid === 'number' ? state.windowMaxUid : null,
-        hasOlder,
-        downloadRange,
-        serverTotal,
-      };
-      await saveMailCache(account.id, cache);
-      return listResult();
-    } finally {
-      lock.release();
-    }
-  } finally {
-    await closeImap(client);
-  }
 }
 
 async function searchMailUnlocked({ query, accountId } = {}) {
@@ -2046,7 +1910,6 @@ async function searchMailUnlocked({ query, accountId } = {}) {
   const cachedResult = async (extraIds = []) => ({
     folders: cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [],
     emails: sortedUiEmails(cache),
-    hasOlder: hasOlderMap(cache),
     matchedIds: [...new Set([...(await matchCachedEmails(account.id, cache, text)), ...extraIds])],
   });
   if (!text) return cachedResult();
@@ -2092,18 +1955,15 @@ async function searchMailUnlocked({ query, accountId } = {}) {
           searchedFolders += 1;
           continue;
         }
-        let found;
+        let uids;
         try {
-          found = await client.search({ text }, { uid: true });
+          uids = (await searchUids(client, { text })).sort((a, b) => b - a);
           searchedFolders += 1;
         } catch (error) {
           lastError = error;
           console.warn(`Daymail could not search ${target.path}:`, error.message);
           continue;
         }
-        const uids = Array.isArray(found)
-          ? found.filter((uid) => typeof uid === 'number').sort((a, b) => b - a)
-          : [];
         let added = 0;
         for (const uid of uids) {
           if (added >= SEARCH_PER_FOLDER) break;
@@ -2199,7 +2059,8 @@ async function searchMailUnlocked({ query, accountId } = {}) {
             ? client.mailbox.uidValidity.toString()
             : '';
         if (uidValidity && uidValidity !== group.uidValidity) continue;
-        addedRecords.push(...(await storeNewMetas(client, cache, group, group.metas)));
+        const { added } = await storeNewMetas(client, cache, group, group.metas);
+        addedRecords.push(...added);
       } finally {
         lock.release();
       }
@@ -2230,15 +2091,9 @@ async function setFlagsUnlocked({ ids, read, starred, accountId }) {
       const lock = await client.getMailboxLock(path);
       try {
         const items = await resolveUids(client, cache, group, path);
-        const uidSet = items.map((item) => item.uid).join(',');
-        if (typeof read === 'boolean') {
-          if (read) await client.messageFlagsAdd(uidSet, ['\\Seen'], { uid: true });
-          else await client.messageFlagsRemove(uidSet, ['\\Seen'], { uid: true });
-        }
-        if (typeof starred === 'boolean') {
-          if (starred) await client.messageFlagsAdd(uidSet, ['\\Flagged'], { uid: true });
-          else await client.messageFlagsRemove(uidSet, ['\\Flagged'], { uid: true });
-        }
+        const uids = items.map((item) => item.uid);
+        if (typeof read === 'boolean') await setServerFlag(client, uids, '\\Seen', read);
+        if (typeof starred === 'boolean') await setServerFlag(client, uids, '\\Flagged', starred);
         let unreadDelta = 0;
         for (const { record } of items) {
           if (typeof read === 'boolean') {
@@ -2286,14 +2141,13 @@ async function moveMessagesUnlocked({ ids, target, accountId }) {
       const lock = await client.getMailboxLock(path);
       try {
         const items = await resolveUids(client, cache, group, path);
-        const result = await client.messageMove(
-          items.map((item) => item.uid).join(','),
+        const result = await moveUids(
+          client,
+          items.map((item) => item.uid),
           destination,
-          { uid: true },
         );
-        const uidValidity =
-          result && result.uidValidity != null ? result.uidValidity.toString() : null;
-        const uidMap = result && result.uidMap ? result.uidMap : null;
+        const uidValidity = result.uidValidity != null ? result.uidValidity.toString() : null;
+        const uidMap = result.uidMap || null;
         const destinationFolder = folderIdForPath(destination, map);
         const sourceFolder = folderIdForPath(path, map);
         if (sourceFolder !== destinationFolder) {
@@ -2334,7 +2188,7 @@ async function removeTargetCopies(client, path, items) {
   try {
     const lock = await client.getMailboxLock(path);
     try {
-      await client.messageDelete(uids.join(','), { uid: true });
+      await deleteUids(client, uids);
     } finally {
       lock.release();
     }
@@ -2501,9 +2355,9 @@ async function moveMessagesBetweenAccountsUnlocked({
         if (items.length === 0) continue;
         const lock = await sourceClient.getMailboxLock(path);
         try {
-          await sourceClient.messageDelete(
-            items.map((item) => item.sourceUid).join(','),
-            { uid: true },
+          await deleteUids(
+            sourceClient,
+            items.map((item) => item.sourceUid),
           );
         } finally {
           lock.release();
@@ -2572,7 +2426,10 @@ async function deleteMessagesUnlocked({ ids, permanent, accountId }) {
       const lock = await client.getMailboxLock(path);
       try {
         const items = await resolveUids(client, cache, group, path);
-        await client.messageDelete(items.map((item) => item.uid).join(','), { uid: true });
+        await deleteUids(
+          client,
+          items.map((item) => item.uid),
+        );
         adjustFolderServerTotal(cache, folderIdForPath(path, map), -items.length);
         let unreadDelta = 0;
         for (const { record } of items) {
@@ -2611,24 +2468,17 @@ async function emptyFolderUnlocked(accountId, folderId) {
         const mailbox = client.mailbox;
         const uidValidity =
           mailbox && mailbox.uidValidity != null ? mailbox.uidValidity.toString() : '';
-        const found =
-          mailbox && mailbox.exists > 0
-            ? await client.search({ all: true }, { uid: true })
-            : [];
-        const uids = Array.isArray(found)
-          ? found.filter((uid) => typeof uid === 'number')
-          : [];
+        const uids =
+          mailbox && mailbox.exists > 0 ? await searchUids(client, { all: true }) : [];
         for (let index = 0; index < uids.length; index += 500) {
           const chunk = uids.slice(index, index + 500);
-          await client.messageDelete(chunk.join(','), { uid: true });
+          await deleteUids(client, chunk);
           emptied += chunk.length;
         }
         cache.folderState[folderId] = {
           uidValidity,
-          cursorUid: null,
           windowMinUid: null,
           windowMaxUid: null,
-          hasOlder: false,
           serverTotal: 0,
         };
       } finally {
@@ -2653,14 +2503,11 @@ async function emptyFolderUnlocked(accountId, folderId) {
   }
 }
 
-async function emptyTrashUnlocked(accountId) {
-  return emptyFolderUnlocked(accountId, 'trash');
-}
-
-async function emptySpamUnlocked(accountId) {
-  return emptyFolderUnlocked(accountId, 'spam');
-}
-
+/**
+ * Return the raw message. `source` is text for the source window. With
+ * `format: 'bytes'` the result has the exact bytes, because mail in other
+ * charsets does not survive a trip through a UTF-8 string.
+ */
 async function getSourceUnlocked(payload) {
   const emailId =
     payload && typeof payload.emailId === 'string' && payload.emailId.trim()
@@ -2683,11 +2530,11 @@ async function getSourceUnlocked(payload) {
       if (!message || !message.source) {
         throw new Error('This message is no longer on the mail server.');
       }
-      const source = Buffer.isBuffer(message.source)
-        ? message.source.toString('utf8')
-        : String(message.source);
       await saveMailCache(account.id, cache);
-      return { source };
+      const raw = Buffer.from(message.source);
+      return payload.format === 'bytes'
+        ? { bytes: new Uint8Array(raw) }
+        : { source: raw.toString('utf8') };
     } finally {
       lock.release();
     }
@@ -2739,6 +2586,20 @@ async function downloadAttachmentUnlocked({ emailId, attachmentId, accountId }) 
 // Sending and drafts
 // ---------------------------------------------------------------------------
 
+/** A clear error when the mail server refused a message because of its size. */
+function tooLargeForServer(error) {
+  const text = String((error && error.message) || '');
+  const limit = Number((text.match(/larger than allowed (\d+)/) || [])[1]) || 0;
+  const refused = /\b5\.3\.4\b|message (size|is too|too) |too (large|big)|size limit/i.test(text);
+  if (!limit && !refused) return null;
+  // Attachments grow by more than a third when they are encoded for email.
+  const megabytes = Math.floor(limit / 1.37 / (1024 * 1024));
+  const detail = megabytes > 0 ? ` It accepts about ${megabytes} MB of attachments.` : '';
+  return new Error(
+    `Your mail server did not accept this message because it is too large.${detail} Remove a file and send it again.`,
+  );
+}
+
 async function sendMailUnlocked(payload) {
   const account = requireAccount(payload && payload.accountId);
   const cache = await loadMailCache(account.id);
@@ -2768,12 +2629,15 @@ async function sendMailUnlocked(payload) {
       client: connected ? client : null,
     });
 
-    const transporter = await createSmtpTransport(account);
+    const transporter = await createSmtpTransport(account, raw.length);
     try {
       await transporter.sendMail({
-        envelope: { from: account.email, to: recipients },
+        // With the size, a server that has a lower limit refuses before the upload.
+        envelope: { from: account.email, to: recipients, size: raw.length },
         raw,
       });
+    } catch (error) {
+      throw tooLargeForServer(error) || error;
     } finally {
       transporter.close();
     }
@@ -2782,7 +2646,9 @@ async function sendMailUnlocked(payload) {
     let sentEmail = null;
     let folders = cache.folderMap ? foldersFromMap(cache.folderMap, cache) : [];
     try {
-      if (!connected) {
+      // The connection can time out while a large message is sent.
+      if (!connected || !client.usable) {
+        await closeImap(client);
         client = await createImapClient(account);
         await client.connect();
         connected = true;
@@ -2868,7 +2734,7 @@ async function sendAutoReplyUnlocked(accountId, reply) {
   const builder = nodemailer.createTransport({
     streamTransport: true,
     buffer: true,
-    newline: 'unix',
+    newline: 'windows',
   });
   const headers = {
     'Auto-Submitted': 'auto-replied',
@@ -2979,13 +2845,6 @@ async function testSmtpConnection(config) {
 }
 
 module.exports = {
-  syncMail: (accountId) => {
-    const id = accountId || store.getActiveId();
-    return exclusive(id, () => {
-      const account = requireAccount(id);
-      return syncMailUnlocked(account);
-    });
-  },
   syncMailFor: (accountId) =>
     exclusive(accountId, () => {
       const account = store.getFullAccount(accountId);
@@ -2999,7 +2858,6 @@ module.exports = {
   getUnreadCount,
   getFolderCounts,
   getEmailBody: (payload) => getEmailBodyUnlocked(payload || {}),
-  loadOlder: (payload) => queueMailTask(loadOlderUnlocked, payload),
   search: (payload) => queueMailTask(searchMailUnlocked, payload),
   setFlags: (payload) => queueMailTask(setFlagsUnlocked, payload),
   createFolder: (payload) => queueMailTask(createFolderUnlocked, payload),
@@ -3017,11 +2875,11 @@ module.exports = {
   deleteMessages: (payload) => queueMailTask(deleteMessagesUnlocked, payload),
   emptyTrashFor: (accountId) => {
     const id = accountId || store.getActiveId();
-    return exclusive(id, () => emptyTrashUnlocked(id));
+    return exclusive(id, () => emptyFolderUnlocked(id, 'trash'));
   },
   emptySpamFor: (accountId) => {
     const id = accountId || store.getActiveId();
-    return exclusive(id, () => emptySpamUnlocked(id));
+    return exclusive(id, () => emptyFolderUnlocked(id, 'spam'));
   },
   getSource: (payload) => queueMailTask(getSourceUnlocked, payload),
   downloadAttachment: (payload) => queueMailTask(downloadAttachmentUnlocked, payload),

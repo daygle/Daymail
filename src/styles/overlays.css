@@ -1897,31 +1897,6 @@
   background: #fff;
 }
 
-.folder-roles-account {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.folder-roles-account strong {
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--text-soft);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.folder-roles-account small {
-  overflow: hidden;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .folder-roles-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

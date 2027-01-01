@@ -1,8 +1,6 @@
-import type { ComposeBaseline, ComposePayload, ComposeState } from '../types';
-import { htmlToText, parseAddressList } from './utils';
-
-export const MAX_FILE_BYTES = 1024 * 1024;
-export const MAX_TOTAL_ATTACHMENT_BYTES = 2.5 * 1024 * 1024;
+import type { Attachment, ComposeBaseline, ComposePayload, ComposeState } from '../types';
+import { DEFAULT_MAX_ATTACHMENT_MB } from '../data/options';
+import { htmlToText, parseAddressList, readFileAsDataUrl, uid } from './utils';
 
 export function composeBaseline(compose: ComposeState): ComposeBaseline {
   return {
@@ -58,4 +56,57 @@ export function composePayload(compose: ComposeState, accountId?: string): Compo
     html: compose.body,
     attachments: compose.attachments,
   };
+}
+
+/** Check the recipients. Returns a short label for them, or an error to show. */
+export function checkRecipients(compose: ComposeState): { label: string; error: string | null } {
+  const fields = [compose.to, compose.cc, compose.bcc].map(parseAddressList);
+  if (fields.some((field) => field.invalid.length > 0)) {
+    return {
+      label: '',
+      error: 'Check the email addresses. Use commas to separate people.',
+    };
+  }
+  const recipients = fields.flatMap((field) => field.contacts);
+  if (recipients.length === 0) {
+    return { label: '', error: 'Add at least one recipient before sending.' };
+  }
+  const first = recipients[0].name || recipients[0].email;
+  const others = recipients.length - 1;
+  return { label: others > 0 ? `${first} and ${others} more` : first, error: null };
+}
+
+/** Read files for a message. Files over the size limit are left out and reported. */
+export async function readAttachments(
+  files: FileList | File[],
+  existing: Attachment[],
+): Promise<{ added: Attachment[]; problems: string[] }> {
+  // The file input is cleared while this waits, and that empties its list.
+  const list = Array.from(files);
+  const settings = await window.daymail?.settings.get().catch(() => null);
+  const limitMb = settings?.maxAttachmentMb ?? DEFAULT_MAX_ATTACHMENT_MB;
+  let totalSize = existing.reduce((sum, item) => sum + item.size, 0);
+  const added: Attachment[] = [];
+  const problems: string[] = [];
+  for (const file of list) {
+    if (totalSize + file.size > limitMb * 1024 * 1024) {
+      problems.push(
+        `${file.name} was not attached. The limit in Settings is ${limitMb} MB in total.`,
+      );
+      continue;
+    }
+    try {
+      added.push({
+        id: uid('att'),
+        name: file.name,
+        size: file.size,
+        mime: file.type || 'application/octet-stream',
+        dataUrl: await readFileAsDataUrl(file),
+      });
+      totalSize += file.size;
+    } catch {
+      problems.push(`Could not attach ${file.name}.`);
+    }
+  }
+  return { added, problems };
 }

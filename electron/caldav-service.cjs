@@ -13,7 +13,9 @@ const { createAccountQueue } = require('./account-queue.cjs');
 const PALETTE = ['#4F7DF3', '#F2643D', '#2BA88A', '#9B6BF2', '#E2A43B', '#E05B8C'];
 const EXPAND_PAST_DAYS = 365;
 const EXPAND_FUTURE_DAYS = 730;
+// Occurrences kept per series, and a limit on the steps to reach the shown dates.
 const MAX_OCCURRENCES = 3000;
+const MAX_EXPANSION_STEPS = 100000;
 const MAX_REMINDER_MINUTES = 30 * 24 * 60;
 
 const exclusive = createAccountQueue();
@@ -246,6 +248,19 @@ function addMinutesToClock(time, minutes) {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
+function isSameLocalDay(a, b) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+/**
+ * Turn event times into the values the calendar shows. A timed event that ends
+ * on a later day shows 23:59 as its end, so this value must not be saved back
+ * without checking keptTimes first.
+ */
 function timingFromTimes(start, end) {
   if (start.isDate) {
     const date = dateStringFromTime(start);
@@ -267,28 +282,28 @@ function timingFromTimes(start, end) {
   }
   const date = `${startJs.getFullYear()}-${pad(startJs.getMonth() + 1)}-${pad(startJs.getDate())}`;
   const startTime = `${pad(startJs.getHours())}:${pad(startJs.getMinutes())}`;
-  const sameDay =
-    endJs.getFullYear() === startJs.getFullYear() &&
-    endJs.getMonth() === startJs.getMonth() &&
-    endJs.getDate() === startJs.getDate();
-  let endTime = sameDay ? `${pad(endJs.getHours())}:${pad(endJs.getMinutes())}` : '23:59';
+  let endTime = isSameLocalDay(startJs, endJs) ? `${pad(endJs.getHours())}:${pad(endJs.getMinutes())}` : '23:59';
   if (endTime <= startTime) endTime = addMinutesToClock(startTime, 30);
   return { date, startTime, endTime, allDay: false };
 }
 
-function eventGuests(event) {
-  const guests = [];
-  for (const property of event.component.getAllProperties('attendee')) {
-    let value = '';
-    try {
-      value = String(property.getFirstValue() || '');
-    } catch {
-      value = '';
-    }
-    value = value.replace(/^mailto:/i, '').trim();
-    if (value.includes('@') && !guests.includes(value)) guests.push(value);
+function cleanGuest(value) {
+  const email = String(value || '').replace(/^mailto:/i, '').trim();
+  return email.includes('@') ? email : '';
+}
+
+/** The email address of an ATTENDEE, or an empty string for other addresses. */
+function attendeeEmail(property) {
+  try {
+    return cleanGuest(property.getFirstValue());
+  } catch {
+    return '';
   }
-  return guests;
+}
+
+function eventGuests(event) {
+  const guests = event.component.getAllProperties('attendee').map(attendeeEmail);
+  return [...new Set(guests.filter(Boolean))];
 }
 
 function reminderMinutesFromComponent(component) {
@@ -440,12 +455,13 @@ function parseCalendarObject(object, calendarId) {
         console.warn('Daymail could not read a repeating event:', error.message);
       }
       if (expansion) {
-        let iterations = 0;
+        let steps = 0;
+        let shown = 0;
         let occurrence = null;
         try {
           while ((occurrence = expansion.next())) {
-            iterations += 1;
-            if (iterations > MAX_OCCURRENCES) break;
+            steps += 1;
+            if (steps > MAX_EXPANSION_STEPS) break;
             let ms = NaN;
             try {
               ms = occurrence.toJSDate().getTime();
@@ -457,6 +473,8 @@ function parseCalendarObject(object, calendarId) {
             if (ms < windowStart - 86400000) continue;
             const key = timeKey(occurrence);
             if (exceptionKeys.has(key) || exdates.has(key)) continue;
+            shown += 1;
+            if (shown > MAX_OCCURRENCES) break;
             const fallbackDuration = occurrence.isDate
               ? ICAL.Duration.fromSeconds(86400)
               : ICAL.Duration.fromSeconds(3600);
@@ -508,22 +526,33 @@ function sortEvents(events) {
   });
 }
 
+// Servers choose the names of event files. The library default skips every name
+// that has no ".ics" in it.
+const isEventResource = (url) => Boolean(url) && !url.endsWith('/');
+
 async function fetchCalendarEvents(client, storedCalendar) {
-  const objects = await client.fetchCalendarObjects({ calendar: storedCalendar });
+  const objects = await client.fetchCalendarObjects({
+    calendar: storedCalendar,
+    urlFilter: isEventResource,
+  });
   const events = [];
   for (const object of objects || []) {
     if (!object || !object.url || typeof object.data !== 'string') continue;
     events.push(...parseCalendarObject(object, storedCalendar.url));
   }
-  return { objects: objects || [], events };
+  return events;
 }
 
 async function fetchSingleObject(client, calendar, resourceUrl) {
   let objects = [];
   try {
-    objects = await client.fetchCalendarObjects({ calendar, objectUrls: [resourceUrl] });
+    objects = await client.fetchCalendarObjects({
+      calendar,
+      objectUrls: [resourceUrl],
+      urlFilter: isEventResource,
+    });
   } catch {
-    objects = await client.fetchCalendarObjects({ calendar });
+    objects = await client.fetchCalendarObjects({ calendar, urlFilter: isEventResource });
   }
   return (objects || []).find((object) => object.url === resourceUrl) || null;
 }
@@ -617,7 +646,18 @@ function allDayEndTime(input) {
   });
 }
 
+function reminderMinutesFromInput(value) {
+  if (value === null || value === '') return null;
+  const minutes = Math.round(Number(value));
+  if (!Number.isFinite(minutes) || minutes < 0) return null;
+  return Math.min(minutes, MAX_REMINDER_MINUTES);
+}
+
 function applyReminder(component, value, title) {
+  const minutes = reminderMinutesFromInput(value);
+  // The form shows one reminder. When it did not change, keep every alarm as it
+  // is, including alarms the form cannot show.
+  if (minutes === reminderMinutesFromComponent(component)) return;
   for (const alarm of [...component.getAllSubcomponents('valarm')]) {
     let action = '';
     try {
@@ -627,20 +667,35 @@ function applyReminder(component, value, title) {
     }
     if (!action || action === 'DISPLAY') component.removeSubcomponent(alarm);
   }
-  let minutes = null;
-  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-    minutes = Math.round(value);
-  } else if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed) && parsed >= 0) minutes = Math.round(parsed);
-  }
   if (minutes === null) return;
-  minutes = Math.min(minutes, MAX_REMINDER_MINUTES);
   const alarm = new ICAL.Component(['valarm', [], []]);
   alarm.updatePropertyWithValue('action', 'DISPLAY');
   alarm.updatePropertyWithValue('description', String(title || '').trim() || 'Reminder');
   alarm.updatePropertyWithValue('trigger', ICAL.Duration.fromSeconds(-minutes * 60));
   component.addSubcomponent(alarm);
+}
+
+/**
+ * Add and remove guests. A guest who stays keeps the original ATTENDEE line with
+ * the name, role, and reply. Attendees without an email address are not shown in
+ * the form, so they stay too.
+ */
+function applyGuests(component, guests) {
+  const wanted = new Map();
+  for (const guest of Array.isArray(guests) ? guests : []) {
+    const email = cleanGuest(guest);
+    if (email) wanted.set(email.toLowerCase(), email);
+  }
+  const present = new Set();
+  for (const property of component.getAllProperties('attendee')) {
+    const key = attendeeEmail(property).toLowerCase();
+    if (!key) continue;
+    if (wanted.has(key)) present.add(key);
+    else component.removeProperty(property);
+  }
+  for (const [key, email] of wanted) {
+    if (!present.has(key)) component.addPropertyWithValue('attendee', `mailto:${email}`);
+  }
 }
 
 function applyEventContent(component, input) {
@@ -655,16 +710,8 @@ function applyEventContent(component, input) {
   } else {
     component.removeAllProperties('description');
   }
-  component.removeAllProperties('attendee');
-  for (const guest of Array.isArray(input.guests) ? input.guests : []) {
-    const value = String(guest || '').trim().replace(/^mailto:/i, '');
-    if (!value.includes('@')) continue;
-    component.addPropertyWithValue('attendee', `mailto:${value}`);
-  }
-  if (
-    Object.prototype.hasOwnProperty.call(input, 'reminderMinutes') &&
-    input.reminderMinutes !== undefined
-  ) {
+  applyGuests(component, input.guests);
+  if (input.reminderMinutes !== undefined) {
     applyReminder(component, input.reminderMinutes, input.title);
   }
   if (!component.getFirstPropertyValue('dtstamp')) {
@@ -675,32 +722,77 @@ function applyEventContent(component, input) {
   }
 }
 
-function applyEventFields(component, input, templateStart) {
-  const uid = component.getFirstPropertyValue('uid') || `${crypto.randomUUID()}@daymail`;
-  component.updatePropertyWithValue('uid', uid);
-  const start = uiToIcalTime(input.date, input.startTime, Boolean(input.allDay), templateStart);
-  let end = input.allDay
-    ? allDayEndTime(input)
-    : uiToIcalTime(input.date, input.endTime, false, templateStart);
-  if (!input.allDay) {
-    let startJs;
-    let endJs;
-    try {
-      startJs = start.toJSDate().getTime();
-      endJs = end.toJSDate().getTime();
-    } catch {
-      startJs = 0;
-      endJs = 0;
-    }
-    if (endJs <= startJs) {
-      const fixed = uiToIcalTime(input.date, input.endTime, false, templateStart);
-      fixed.addDuration(ICAL.Duration.fromSeconds(1800));
-      end = fixed;
+function timesFromComponent(component) {
+  if (!component || !component.getFirstProperty('dtstart')) return null;
+  const event = new ICAL.Event(component);
+  return { start: event.startDate, end: event.endDate };
+}
+
+/** The start and end of one occurrence, from its own override when it has one. */
+function occurrenceTimes(master, overrideComponent, recurrenceId) {
+  const own = timesFromComponent(overrideComponent);
+  if (own) return own;
+  const end = recurrenceId.clone();
+  end.addDuration(master.duration);
+  return { start: recurrenceId, end };
+}
+
+/**
+ * Compare a timed edit with the times the event had before. The form cannot show
+ * an end on a later day, so the saved end must come from the event itself.
+ * Returns what to keep: `all` when no time changed, or `duration` when only the
+ * start of an event that ends on a later day changed.
+ */
+function keptTimes(input, original) {
+  const none = { all: false, duration: false };
+  if (!original || input.allDay || original.start.isDate || !original.end || original.end.isDate) {
+    return none;
+  }
+  const startJs = original.start.toJSDate();
+  const endJs = original.end.toJSDate();
+  if (!(endJs.getTime() > startJs.getTime())) return none;
+  const shown = timingFromTimes(original.start, original.end);
+  if (input.endTime !== shown.endTime) return none;
+  return {
+    all: input.date === shown.date && input.startTime === shown.startTime,
+    duration: !isSameLocalDay(startJs, endJs),
+  };
+}
+
+function applyEventTimes(component, input, templateStart, original) {
+  const kept = keptTimes(input, original);
+  let start;
+  let end;
+  if (kept.all) {
+    ({ start, end } = original);
+  } else {
+    start = uiToIcalTime(input.date, input.startTime, Boolean(input.allDay), templateStart);
+    if (input.allDay) {
+      end = allDayEndTime(input);
+    } else if (kept.duration) {
+      end = start.clone();
+      end.addDuration(original.end.subtractDateTz(original.start));
+    } else {
+      end = uiToIcalTime(input.date, input.endTime, false, templateStart);
+      if (!(end.toJSDate().getTime() > start.toJSDate().getTime())) {
+        end.addDuration(ICAL.Duration.fromSeconds(1800));
+      }
     }
   }
   setTimeProperty(component, 'dtstart', start);
   setTimeProperty(component, 'dtend', end);
   component.removeAllProperties('duration');
+}
+
+/**
+ * Write the form values to an event. `original` has the times the form was
+ * filled from, when the event exists already.
+ */
+function applyEventFields(component, input, templateStart, original = null) {
+  if (!component.getFirstPropertyValue('uid')) {
+    component.updatePropertyWithValue('uid', `${crypto.randomUUID()}@daymail`);
+  }
+  applyEventTimes(component, input, templateStart, original);
   applyEventContent(component, input);
 }
 
@@ -805,19 +897,11 @@ function findOverrideComponent(components, masterComponent, key) {
  * their own times and get the new title, notes, location, and guests.
  */
 function applySeriesEdit(components, masterComponent, master, input, parsedId) {
-  const occurrenceMs = Number(parsedId.key);
-  if (!Number.isFinite(occurrenceMs)) throw new Error('This repeating event is not valid.');
-  const recurrenceId = recurrenceIdFromMs(occurrenceMs, master.startDate);
+  const recurrenceId = occurrenceRecurrenceId(master, parsedId);
   const key = parsedId.kind === 'r' ? parsedId.key : timeKey(recurrenceId);
   const existingOverride = findOverrideComponent(components, masterComponent, key);
-  let originalStart = recurrenceId;
-  if (existingOverride && existingOverride.getFirstProperty('dtstart')) {
-    try {
-      originalStart = new ICAL.Event(existingOverride).startDate;
-    } catch {
-      originalStart = recurrenceId;
-    }
-  }
+  const original = occurrenceTimes(master, existingOverride, recurrenceId);
+  const originalStart = original.start;
   const inputAllDay = Boolean(input.allDay);
   let seriesInput = { ...input };
 
@@ -875,6 +959,8 @@ function applySeriesEdit(components, masterComponent, master, input, parsedId) {
   } else if (master.startDate.isDate) {
     // A timed override on an all-day master starts a new timed series shape.
     applyEventFields(masterComponent, seriesInput, master.startDate);
+  } else if (keptTimes(input, original).all) {
+    applyEventContent(masterComponent, input);
   } else {
     // Shift calendar days and wall-clock minutes in the series time zone. Using
     // absolute milliseconds here would add or remove an hour when the shifted
@@ -890,7 +976,9 @@ function applySeriesEdit(components, masterComponent, master, input, parsedId) {
       const inputEnd = uiToIcalTime(input.date, input.endTime, false, master.startDate);
       const deltaValue = wallClockMs(inputStart) - wallClockMs(originalSeriesStart);
       if (Number.isFinite(deltaValue)) deltaMs = deltaValue;
-      const durationValue = wallClockMs(inputEnd) - wallClockMs(inputStart);
+      const durationValue = keptTimes(input, original).duration
+        ? original.end.subtractDateTz(original.start).toSeconds() * 1000
+        : wallClockMs(inputEnd) - wallClockMs(inputStart);
       if (Number.isFinite(durationValue) && durationValue > 0) durationMs = durationValue;
     } catch {
       deltaMs = 0;
@@ -919,6 +1007,32 @@ function applySeriesEdit(components, masterComponent, master, input, parsedId) {
     }
     applyEventContent(component, input);
   }
+}
+
+function occurrenceRecurrenceId(master, parsedId) {
+  const occurrenceMs = Number(parsedId.key);
+  if (!Number.isFinite(occurrenceMs)) throw new Error('This repeating event is not valid.');
+  return recurrenceIdFromMs(occurrenceMs, master.startDate);
+}
+
+/** Take one occurrence out of a series: drop its override and add an EXDATE. */
+function excludeOccurrence(vcal, masterComponent, recurrenceId) {
+  const key = timeKey(recurrenceId);
+  const components = vcal.getAllSubcomponents('vevent');
+  const override = findOverrideComponent(components, masterComponent, key);
+  if (override) vcal.removeSubcomponent(override);
+  if (!collectExdates(masterComponent).has(key)) addExdate(masterComponent, recurrenceId);
+}
+
+/** Add an override for one occurrence, as a copy of the series it belongs to. */
+function addOverride(vcal, masterComponent, recurrenceId) {
+  const override = new ICAL.Component(structuredClone(masterComponent.toJSON()));
+  for (const name of ['rrule', 'rdate', 'exrule', 'exdate']) override.removeAllProperties(name);
+  addRecurrenceIdProperty(override, recurrenceId);
+  override.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
+  // Add it first: times in a named zone need the zone definitions of the file.
+  vcal.addSubcomponent(override);
+  return override;
 }
 
 function findCalendarForResource(calendars, resourceUrl) {
@@ -976,22 +1090,25 @@ function parseSyncCollectionResponses(responses, collectionUrl) {
   const deleted = [];
   let syncToken = '';
   for (const response of responses || []) {
+    if (!response) continue;
     const token = syncTokenFromResponse(response);
     if (token) syncToken = token;
-    if (!response || typeof response.href !== 'string' || !response.href.trim()) continue;
-    const href = new URL(response.href, collectionUrl).href;
-    if (normalizedDavUrl(href, collectionUrl) === collectionKey) continue;
+    const href =
+      typeof response.href === 'string' && response.href.trim()
+        ? new URL(response.href, collectionUrl).href
+        : '';
+    const isObject = Boolean(href) && normalizedDavUrl(href, collectionUrl) !== collectionKey;
     const status = Number(response.status || 0);
-    if (status === 404) {
+    if (isObject && status === 404) {
       deleted.push(href);
       continue;
     }
-    if (status >= 400) {
-      const error = new Error('The server refused the change list.');
-      error.code = 'ESYNCREPORT';
-      throw error;
+    // tsdav returns a failed request as one entry for the collection itself.
+    // Without this check it would look like "nothing changed".
+    if (status >= 400 || !(response.raw && response.raw.multistatus)) {
+      throw new Error('The server refused the change list.');
     }
-    changed.push(href);
+    if (isObject) changed.push(href);
   }
   return { changed, deleted, syncToken };
 }
@@ -1001,7 +1118,7 @@ async function syncCalendarChanges(client, storedCalendar, previousCalendar, pre
     url: storedCalendar.url,
     props: { 'd:getetag': {} },
     syncLevel: 1,
-    ...(previousCalendar.syncToken ? { syncToken: previousCalendar.syncToken } : {}),
+    syncToken: previousCalendar.syncToken,
   });
   const { changed, deleted, syncToken } = parseSyncCollectionResponses(responses, storedCalendar.url);
   const replaced = new Set([...changed, ...deleted].map((url) => normalizedDavUrl(url, storedCalendar.url)));
@@ -1013,7 +1130,7 @@ async function syncCalendarChanges(client, storedCalendar, previousCalendar, pre
     const objects = await client.fetchCalendarObjects({
       calendar: storedCalendar,
       objectUrls: changed,
-      urlFilter: () => true,
+      urlFilter: isEventResource,
     });
     for (const object of objects || []) {
       if (!object || !object.url || typeof object.data !== 'string') continue;
@@ -1056,6 +1173,8 @@ async function syncCalendarUnlocked(account) {
       calendarEvents = previousEvents;
     } else if (
       previous &&
+      // Without a token the server lists what exists, not what was deleted.
+      previous.syncToken &&
       Array.isArray(calendar.reports) &&
       calendar.reports.includes('syncCollection')
     ) {
@@ -1073,8 +1192,7 @@ async function syncCalendarUnlocked(account) {
     }
     try {
       if (calendarEvents === null) {
-        const result = await fetchCalendarEvents(client, calendar);
-        calendarEvents = result.events;
+        calendarEvents = await fetchCalendarEvents(client, calendar);
       }
       events.push(...calendarEvents);
       nextStored.push(nextCalendar);
@@ -1083,9 +1201,10 @@ async function syncCalendarUnlocked(account) {
       if (!firstError) firstError = error;
       warnings.push(`Could not load “${calendars[index].name}”: ${error.message || 'unknown error'}`);
       console.warn(`Daymail could not load calendar ${calendars[index].name}:`, error.message);
-      if (previousEvents.length > 0) {
+      if (previous) {
+        // Keep the old version too, so the next sync tries this calendar again.
         events.push(...previousEvents);
-        nextStored.push(nextCalendar);
+        nextStored.push(previous);
       }
     }
   }
@@ -1102,7 +1221,7 @@ async function getCachedCalendar(accountId) {
   };
 }
 
-async function createEventObject(client, calendar, input) {
+async function createEventObject(client, calendar, input, original = null) {
   const vcal = new ICAL.Component(['vcalendar', [], []]);
   vcal.updatePropertyWithValue('prodid', '-//Daymail//EN');
   vcal.updatePropertyWithValue('version', '2.0');
@@ -1111,7 +1230,7 @@ async function createEventObject(client, calendar, input) {
   component.updatePropertyWithValue('uid', `${crypto.randomUUID()}@daymail`);
   component.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
   component.updatePropertyWithValue('status', 'CONFIRMED');
-  applyEventFields(component, input, null);
+  applyEventFields(component, input, null, original);
   vcal.addSubcomponent(component);
   const filename = `${crypto.randomUUID()}.ics`;
   const response = await client.createCalendarObject({
@@ -1126,7 +1245,22 @@ async function createEventObject(client, calendar, input) {
   }
 }
 
-async function refreshAfterChange(client, calendars, affectedUrls, cacheCalendars, accountId) {
+/**
+ * Combine a fresh calendar list with the cached one. Only calendars whose events
+ * were just loaded get the new version. The others keep the cached version, so
+ * the next sync still loads changes made elsewhere.
+ */
+function mergeCalendarVersions(freshCalendars, cachedCalendars, loadedUrls) {
+  const cached = new Map(cachedCalendars.map((calendar) => [calendar.url, calendar]));
+  return freshCalendars.map((calendar) => {
+    if (loadedUrls.includes(calendar.url)) return calendar;
+    const { ctag = '', syncToken = '' } = cached.get(calendar.url) || {};
+    return { ...calendar, ctag, syncToken };
+  });
+}
+
+/** Reload the calendars an edit changed and save them to the cache. */
+async function refreshAfterChange(client, calendars, affectedUrls, accountId) {
   let freshCalendars = null;
   try {
     freshCalendars = (await listVeventCalendars(client)).map(toStoredCalendar);
@@ -1135,17 +1269,15 @@ async function refreshAfterChange(client, calendars, affectedUrls, cacheCalendar
   }
   const source = freshCalendars || calendars;
   const events = [];
-  const affected = source.filter((calendar) => affectedUrls.includes(calendar.url));
-  for (const calendar of affected) {
-    const result = await fetchCalendarEvents(client, calendar);
-    events.push(...result.events);
+  for (const calendar of source.filter((item) => affectedUrls.includes(item.url))) {
+    events.push(...(await fetchCalendarEvents(client, calendar)));
   }
   const cache = await loadCalendarCache(accountId);
-  const ids = new Set(affectedUrls);
-  const remaining = (cache.events || []).filter((event) => !ids.has(event.calendarId));
+  const remaining = cache.events.filter((event) => !affectedUrls.includes(event.calendarId));
   cache.events = sortEvents([...remaining, ...events]);
-  if (cacheCalendars) cache.calendars = cacheCalendars;
-  else if (freshCalendars) cache.calendars = freshCalendars;
+  if (freshCalendars) {
+    cache.calendars = mergeCalendarVersions(freshCalendars, cache.calendars, affectedUrls);
+  }
   await saveCalendarCache(accountId, cache);
   return { events: sortEvents(events), calendarIds: affectedUrls };
 }
@@ -1173,7 +1305,7 @@ async function saveEventUnlocked(input) {
   if (!object) {
     // New event (or an event id that does not exist on the server any more).
     await createEventObject(client, targetCalendar, event);
-    return refreshAfterChange(client, storedAll, [targetCalendar.url], null, account.id);
+    return refreshAfterChange(client, storedAll, [targetCalendar.url], account.id);
   }
 
   const movingCalendar = oldCalendar.url !== targetCalendar.url;
@@ -1190,40 +1322,28 @@ async function saveEventUnlocked(input) {
   if (movingCalendar && recurringInstance && scope === 'single') {
     // Move one occurrence to another calendar: exclude it from the series and
     // create a separate event in the target calendar.
-    const occurrenceMs = Number(parsedId.key);
-    if (!Number.isFinite(occurrenceMs)) throw new Error('This repeating event is not valid.');
-    const recurrenceId = recurrenceIdFromMs(occurrenceMs, master.startDate);
-    const key = timeKey(recurrenceId);
+    const recurrenceId = occurrenceRecurrenceId(master, parsedId);
     const originalData = String(object.data);
-    for (const component of [...components]) {
-      if (component === masterComponent) continue;
-      try {
-        const candidate = new ICAL.Event(component);
-        if (candidate.recurrenceId && timeKey(candidate.recurrenceId) === key) {
-          vcal.removeSubcomponent(component);
-        }
-      } catch {
-        // Keep unrelated components.
-      }
-    }
-    let alreadyExcluded = false;
-    for (const property of masterComponent.getAllProperties('exdate')) {
-      try {
-        for (const value of property.getValues() || []) {
-          if (value && timeKey(value) === key) alreadyExcluded = true;
-        }
-      } catch {
-        // Ignore malformed EXDATE values.
-      }
-    }
-    if (!alreadyExcluded) addExdate(masterComponent, recurrenceId);
+    const times = occurrenceTimes(
+      master,
+      findOverrideComponent(components, masterComponent, timeKey(recurrenceId)),
+      recurrenceId,
+    );
+    // The new file has no zone definitions, so the times go over in UTC.
+    const originalTimes = times.start.isDate
+      ? null
+      : {
+          start: ICAL.Time.fromJSDate(times.start.toJSDate(), true),
+          end: ICAL.Time.fromJSDate(times.end.toJSDate(), true),
+        };
+    excludeOccurrence(vcal, masterComponent, recurrenceId);
     object.data = vcal.toString();
     const updateResponse = await client.updateCalendarObject({ calendarObject: object });
     if (!responseOk(updateResponse)) {
       throw new Error('The calendar server refused to change the repeating event.');
     }
     try {
-      await createEventObject(client, targetCalendar, { ...event, calendarId: targetCalendar.url });
+      await createEventObject(client, targetCalendar, event, originalTimes);
     } catch (error) {
       try {
         object.data = originalData;
@@ -1240,45 +1360,31 @@ async function saveEventUnlocked(input) {
       client,
       storedAll,
       [oldCalendar.url, targetCalendar.url],
-      null,
       account.id,
     );
   }
 
   if (!recurringInstance) {
-    const template = masterComponent.getFirstProperty('dtstart')
-      ? master.startDate
-      : null;
-    applyEventFields(masterComponent, event, template);
+    const original = timesFromComponent(masterComponent);
+    applyEventFields(masterComponent, event, original && original.start, original);
   } else if (scope === 'series') {
     applySeriesEdit(components, masterComponent, master, event, parsedId);
   } else if (parsedId.kind === 'o') {
-    const occurrenceMs = Number(parsedId.key);
-    if (!Number.isFinite(occurrenceMs)) throw new Error('This repeating event is not valid.');
-    const recurrenceId = recurrenceIdFromMs(occurrenceMs, master.startDate);
-    const key = timeKey(recurrenceId);
-    const existingOverride = findOverrideComponent(components, masterComponent, key);
-    if (existingOverride) {
-      const template = existingOverride.getFirstProperty('dtstart')
-        ? new ICAL.Event(existingOverride).startDate
-        : master.startDate;
-      applyEventFields(existingOverride, event, template);
-    } else {
-      const override = new ICAL.Component(['vevent', [], []]);
-      override.updatePropertyWithValue('uid', master.uid);
-      addRecurrenceIdProperty(override, recurrenceId);
-      override.updatePropertyWithValue('dtstamp', ICAL.Time.fromJSDate(new Date(), true));
-      override.updatePropertyWithValue('status', 'CONFIRMED');
-      applyEventFields(override, event, master.startDate);
-      vcal.addSubcomponent(override);
-    }
+    const recurrenceId = occurrenceRecurrenceId(master, parsedId);
+    const override =
+      findOverrideComponent(components, masterComponent, timeKey(recurrenceId)) ||
+      addOverride(vcal, masterComponent, recurrenceId);
+    const original = occurrenceTimes(
+      master,
+      components.includes(override) ? override : null,
+      recurrenceId,
+    );
+    applyEventFields(override, event, original.start, original);
   } else {
-    const overrideComponent = findOverrideComponent(components, masterComponent, parsedId.key);
-    if (!overrideComponent) throw new Error('This event is no longer on the server. Sync and try again.');
-    const template = overrideComponent.getFirstProperty('dtstart')
-      ? new ICAL.Event(overrideComponent).startDate
-      : master.startDate;
-    applyEventFields(overrideComponent, event, template);
+    const override = findOverrideComponent(components, masterComponent, parsedId.key);
+    if (!override) throw new Error('This event is no longer on the server. Sync and try again.');
+    const original = timesFromComponent(override);
+    applyEventFields(override, event, original ? original.start : master.startDate, original);
   }
 
   if (movingCalendar) {
@@ -1301,7 +1407,6 @@ async function saveEventUnlocked(input) {
       client,
       storedAll,
       [oldCalendar.url, targetCalendar.url],
-      null,
       account.id,
     );
   }
@@ -1313,7 +1418,7 @@ async function saveEventUnlocked(input) {
       `The calendar server refused to update the event${updateResponse ? ` (status ${updateResponse.status})` : ''}.`,
     );
   }
-  return refreshAfterChange(client, storedAll, [targetCalendar.url], null, account.id);
+  return refreshAfterChange(client, storedAll, [targetCalendar.url], account.id);
 }
 
 async function deleteEventUnlocked({ id, scope, accountId } = {}) {
@@ -1337,34 +1442,7 @@ async function deleteEventUnlocked({ id, scope, accountId } = {}) {
     const masterComponent = components.find((component) => !new ICAL.Event(component).recurrenceId);
     if (!masterComponent) throw new Error('This repeating event is not valid on the server.');
     const master = new ICAL.Event(masterComponent);
-    const occurrenceMs = Number(parsedId.key);
-    if (!Number.isFinite(occurrenceMs)) throw new Error('This repeating event is not valid.');
-    const recurrenceId = recurrenceIdFromMs(occurrenceMs, master.startDate);
-    const key = timeKey(recurrenceId);
-
-    for (const component of components) {
-      if (component === masterComponent) continue;
-      try {
-        const candidate = new ICAL.Event(component);
-        if (candidate.recurrenceId && timeKey(candidate.recurrenceId) === key) {
-          vcal.removeSubcomponent(component);
-        }
-      } catch {
-        // Keep unrelated components.
-      }
-    }
-    let alreadyExcluded = false;
-    for (const property of masterComponent.getAllProperties('exdate')) {
-      try {
-        for (const value of property.getValues() || []) {
-          if (value && timeKey(value) === key) alreadyExcluded = true;
-        }
-      } catch {
-        // Ignore malformed EXDATE values.
-      }
-    }
-    if (!alreadyExcluded) addExdate(masterComponent, recurrenceId);
-
+    excludeOccurrence(vcal, masterComponent, occurrenceRecurrenceId(master, parsedId));
     object.data = vcal.toString();
     const response = await client.updateCalendarObject({ calendarObject: object });
     if (!responseOk(response)) {
@@ -1373,7 +1451,7 @@ async function deleteEventUnlocked({ id, scope, accountId } = {}) {
   } else {
     throw new Error('This event cannot be deleted here.');
   }
-  return refreshAfterChange(client, storedAll, [calendar.url], null, account.id);
+  return refreshAfterChange(client, storedAll, [calendar.url], account.id);
 }
 
 async function createCalendarUnlocked({ name, color, accountId }) {
@@ -1414,7 +1492,7 @@ async function createCalendarUnlocked({ name, color, accountId }) {
     null;
   if (!created) throw new Error('The calendar was created, but Daymail could not find it. Sync and try again.');
   const cache = await loadCalendarCache(account.id);
-  cache.calendars = stored;
+  cache.calendars = mergeCalendarVersions(stored, cache.calendars, []);
   await saveCalendarCache(account.id, cache);
   return { calendar: created, calendars };
 }

@@ -32,6 +32,7 @@ import type {
   OAuthSaveAppInput,
   SentResult,
   SetDefaultMailResult,
+  SignatureFormat,
   SyncFolderChoice,
 } from './types';
 
@@ -40,6 +41,8 @@ declare global {
     daymail?: {
       isDesktop: boolean;
       platform: string;
+      /** True in the Microsoft Store package. */
+      isStoreApp: boolean;
       window: {
         minimize: () => void;
         toggleMaximize: () => void;
@@ -102,7 +105,6 @@ declare global {
         cached: (accountId?: string) => Promise<MailSyncResult>;
         getBody: (payload: { emailId: string; accountId?: string }) => Promise<{ body: string }>;
         sync: (accountId?: string) => Promise<MailSyncResult>;
-        loadOlder: (payload: { folder: string; accountId?: string }) => Promise<MailSyncResult>;
         search: (payload: { query: string; accountId?: string }) => Promise<MailSyncResult>;
         setFlags: (payload: { ids: string[]; read?: boolean; starred?: boolean; accountId?: string }) => Promise<{ ok: boolean }>;
         createFolder: (payload: {
@@ -134,7 +136,12 @@ declare global {
         remove: (payload: { ids: string[]; permanent: boolean; accountId?: string }) => Promise<MailActionResult>;
         emptyTrash: (payload: { accountId: string }) => Promise<EmptyFolderResult>;
         emptySpam: (payload: { accountId: string }) => Promise<EmptyFolderResult>;
-        getSource: (payload: { emailId: string; accountId?: string }) => Promise<{ source: string }>;
+        getSource: {
+          (payload: { emailId: string; accountId: string }): Promise<{ source: string }>;
+          (payload: { emailId: string; accountId: string; format: 'bytes' }): Promise<{
+            bytes: Uint8Array<ArrayBuffer>;
+          }>;
+        };
         downloadAttachment: (payload: {
           emailId: string;
           attachmentId: string;
@@ -148,6 +155,7 @@ declare global {
         save: (input: Partial<AppSettings>) => Promise<AppSettings>;
         desktopShortcutStatus: () => Promise<DesktopShortcutStatus>;
         createDesktopShortcut: () => Promise<DesktopShortcutStatus>;
+        openStartupApps: () => Promise<boolean>;
       };
       compose: {
         getState: () => Promise<ComposeWindowState>;

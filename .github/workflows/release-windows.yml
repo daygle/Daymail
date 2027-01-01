@@ -1,0 +1,79 @@
+name: Release Windows Application
+
+# Builds the file that Partner Center accepts for the Microsoft Store: one
+# .msixupload with an x64 and an arm64 package. See RELEASE.md.
+#
+# No code-signing certificate is used. The Store signs the package.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  store-package:
+    name: Build Microsoft Store submission package
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      # All three come from Partner Center (Product management > Product identity).
+      # There are no default values: Partner Center refuses a package with a guess,
+      # and only after the whole upload.
+      STORE_APP_NAME: ${{ vars.STORE_APP_NAME }}
+      STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+      STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      # Runs first, so a wrong tag or a missing variable fails within seconds.
+      - name: Check the version and the Store identity
+        shell: pwsh
+        run: |
+          $version = ''
+          if ($env:GITHUB_REF.StartsWith('refs/tags/')) {
+            # The trigger also matches tags such as v1.0.0.1 and v1.2.3-rc1.
+            if ($env:GITHUB_REF_NAME -notmatch '^v([1-9]\d*\.\d+\.\d+)$') {
+              throw "Tag '$env:GITHUB_REF_NAME' is not vMAJOR.MINOR.PATCH with MAJOR of 1 or more."
+            }
+            $version = $Matches[1]
+          }
+          else {
+            Write-Host 'Not a version tag. The package gets the version from package.json.'
+          }
+          foreach ($name in 'STORE_APP_NAME', 'STORE_PUBLISHER', 'STORE_PUBLISHER_DISPLAY_NAME') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Set the $name repository variable. RELEASE.md says where to find the value."
+            }
+          }
+          "VERSION=$version" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Before packaging, so a broken build never gives a package to upload.
+      - name: Build and run all tests
+        run: npm test
+
+      # The script also unpacks the result and compares the identity, the version,
+      # and both architectures with the values above.
+      - name: Build and check the Store package
+        shell: pwsh
+        run: |
+          if ($env:VERSION) { node scripts/build-store-package.mjs $env:VERSION }
+          else { node scripts/build-store-package.mjs }
+
+      - name: Upload the submission package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Daymail-StoreUpload
+          path: release/store/Daymail-StoreUpload.msixupload
+          if-no-files-found: error
