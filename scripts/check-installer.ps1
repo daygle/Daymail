@@ -15,6 +15,8 @@ $command = Get-DefaultValue "HKCU:\Software\Classes\$progId\shell\open\command"
 if ($command -notmatch '^"(.+\\Daymail\.exe)" "%1"$') { throw "Unexpected command for email links: $command" }
 $exe = $Matches[1]
 if (-not (Test-Path $exe)) { throw "The command for email links names a file that does not exist: $exe" }
+$type = Get-Item 'Registry::HKEY_CLASSES_ROOT\mailto' -ErrorAction SilentlyContinue
+if (-not $type -or $type.GetValueNames() -notcontains 'URL Protocol') { throw 'Windows does not know email links, so it does not offer Daymail for them.' }
 Write-Host "Email links: $progId runs $command"
 
 # Settings compares this name with "Daymail" to tell if it is the default mail app.

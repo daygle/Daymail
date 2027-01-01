@@ -147,6 +147,15 @@ function registryHasValue(entry) {
 }
 
 /**
+ * Windows offers apps for email links only if it knows the link type. A new
+ * Windows without any mail app does not. This names the type and no app for it.
+ */
+const MAILTO_TYPE_ENTRIES = [
+  { key: 'HKCU\\Software\\Classes\\mailto', name: '', data: 'URL:MailTo Protocol' },
+  { key: 'HKCU\\Software\\Classes\\mailto', name: 'URL Protocol', data: '' },
+];
+
+/**
  * Register Daymail as a mail app for the current Windows user. With
  * `onlyIfChanged`, skip the writes when this copy of the app is registered
  * already, because every value needs its own reg.exe process.
@@ -156,6 +165,9 @@ async function registerWindowsMailClient({
   onlyIfChanged = false,
 } = {}) {
   if (process.platform !== 'win32') return false;
+  if (!(await registryHasValue({ key: 'HKCR\\mailto', name: 'URL Protocol', data: '' }))) {
+    for (const entry of MAILTO_TYPE_ENTRIES) await addRegistryValue(entry);
+  }
   const entries = windowsMailRegistrationEntries(execPath);
   if (onlyIfChanged) {
     // The command holds the app path, and the last value proves the run finished.

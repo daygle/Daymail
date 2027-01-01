@@ -1,3 +1,4 @@
+param($Uri='ms-settings:defaultapps?registeredAppUser=Daymail')
 # Temporary: find out when Windows lists Daymail under Default apps.
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
 New-Item -ItemType Directory diag-out -Force | Out-Null
@@ -14,15 +15,28 @@ function Try-It($label,$uri='ms-settings:defaultapps') {
   $n=@(Names); Shot $label
   Write-Host "=== $label : listed=$([bool]($n -match 'Daymail')) : $(($n | Select-Object -Last 45) -join ' ; ')"
 }
-$cap='HKCU:\Software\Clients\Mail\Daymail\Capabilities'; $me='ms-settings:defaultapps?registeredAppUser=Daymail'; $classes='HKCU:\Software\Classes'
-foreach($k in 'HKLM\Software\Classes\mailto','HKCU\Software\Classes\mailto','HKLM\Software\Classes\webcal','HKLM\Software\Classes\ChromeHTML','HKLM\Software\Clients\StartMenuInternet\Google Chrome\Capabilities') { Write-Host "--- $k"; cmd /c "reg query `"$k`" /s 2>&1" | Out-String | Write-Host }
-Try-It 'chrome' 'ms-settings:defaultapps?registeredAppMachine=Google%20Chrome'
-Try-It 'a-as-installed' $me
-Set-ItemProperty "$cap\URLAssociations" mailto ChromeHTML; Try-It 'b-chrome-progid' $me
-Set-ItemProperty "$cap\URLAssociations" mailto Daymail.mailto
-Set-ItemProperty "$cap\URLAssociations" webcal Daymail.mailto; Try-It 'c-webcal-too' $me
-Remove-ItemProperty "$cap\URLAssociations" webcal
-Set-ItemProperty "$classes\Daymail.mailto" FriendlyTypeName 'Daymail URL'; New-Item "$classes\Daymail.mailto\Application" -Force | Out-Null; Set-ItemProperty "$classes\Daymail.mailto\Application" ApplicationName 'Daymail'; Try-It 'd-friendly' $me
-New-Item "$classes\mailto" -Force | Out-Null; Set-Item "$classes\mailto" 'URL:MailTo Protocol'; Set-ItemProperty "$classes\mailto" 'URL Protocol' ''; Try-It 'e-mailto-class' $me
-Remove-Item "$classes\Daymail.mailto\Application" -Recurse; Remove-ItemProperty "$classes\Daymail.mailto" FriendlyTypeName; Try-It 'f-mailto-class-only' $me
-Try-It 'f-list'
+
+function Find($text) {
+  $root=[Windows.Automation.AutomationElement]::RootElement
+  $win=$root.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'Settings')))
+  @($win.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.Name -like $text })
+}
+function Press($text) {
+  foreach($e in (Find $text)) {
+    foreach($p in [Windows.Automation.InvokePattern]::Pattern,[Windows.Automation.SelectionItemPattern]::Pattern) {
+      $o=$null; if($e.TryGetCurrentPattern($p,[ref]$o)) { if($o.Invoke){$o.Invoke()}else{$o.Select()}; Write-Host "pressed '$($e.Current.Name)' $($e.Current.ControlType.ProgrammaticName)"; Start-Sleep 3; return }
+    }
+  }
+  Write-Host "nothing to press for '$text'"
+}
+Try-It 'direct' $Uri
+Press 'MAILTO,*'; Shot 'pick'; Write-Host "dialog: $((Names) -join ' ; ')"
+Press 'Daymail*'; Shot 'picked'
+Press 'Set default*'; Shot 'set'; Write-Host "after: $(((Find 'MAILTO*') | ForEach-Object { $_.Current.Name }) -join ' ; ')"
+Add-Type -Namespace Win32 -Name Shell2 -MemberDefinition '[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int AssocQueryString(int flags, int value, string assoc, string extra, System.Text.StringBuilder text, ref int size);'
+$size=260; $name=New-Object System.Text.StringBuilder $size
+$r=[Win32.Shell2]::AssocQueryString(0x1000,4,'mailto',[NullString]::Value,$name,[ref]$size); Write-Host "Windows opens mailto with: '$name' ($r)"
+reg query HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice
+Get-Process Daymail,SystemSettings -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Start-Process 'mailto:maya@example.com?subject=Hello'; Start-Sleep 12; Shot 'link'
+Write-Host "Daymail runs after a click on an email link: $(@(Get-Process Daymail -EA SilentlyContinue).Count) processes"
