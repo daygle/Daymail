@@ -43,6 +43,10 @@ Every Electron app needs the `runFullTrust` capability, and Partner Center asks 
 
 The reviewer needs a mail account to test the app. Create an account for this on a mail server that accepts a password over IMAP and SMTP. Put the address, the password, and the server names in **Notes for certification**. Do not put them in this repository.
 
+Add this text about the **Donate** button as well:
+
+> Settings → About has an optional Donate button. It opens GitHub Sponsors (https://github.com/sponsors/daygle) in the web browser, and GitHub handles the payment there. A donation unlocks nothing, and the app does not ask for or receive payment details.
+
 ## How the Store app differs from the installer
 
 | | Microsoft Store | `Daymail-Setup` installer |

@@ -13,7 +13,7 @@ Daymail connects to the services you choose, and to one server for spell check d
 - **Servers of remote images**, only when you choose to show the images in a message. The server can then see your IP address and that you opened the message. Daymail blocks these images until you allow them.
 - **Google's download server**, to get the spell check dictionary when Daymail first starts and when you choose another language. The server can see your IP address and the language. Your text is checked on your PC and is not sent. When you turn off **Settings → Writing → Check Spelling While I Type**, Daymail downloads no more dictionaries.
 
-Links in messages open in your web browser.
+Links in messages and in **Settings → About** open in your web browser. If you choose to donate, you do that on the website of GitHub Sponsors. Daymail does not see or save any payment details.
 
 Your provider handles the data on its servers under its own privacy policy.
 

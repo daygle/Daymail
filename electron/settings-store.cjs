@@ -17,11 +17,13 @@ const DEFAULTS = Object.freeze({
   mailListPreviewLines: 2,
   mailDownloadRange: '1m',
   maxAttachmentMb: 20,
+  undoSendSeconds: 10,
   dateFormat: 'mdy-abbr',
   timeFormat: '12h',
   replyInNewWindow: false,
   showFolderCounts: false,
   starredEmails: false,
+  contactCircles: true,
   spellCheck: true,
   spellCheckLanguage: 'system',
   hiddenMailButtons: [],
@@ -36,6 +38,7 @@ const BOOLEAN_KEYS = [
   'replyInNewWindow',
   'showFolderCounts',
   'starredEmails',
+  'contactCircles',
   'spellCheck',
 ];
 const ACCENT_COLORS = ['ember', 'blue', 'teal', 'violet', 'rose'];
@@ -47,6 +50,8 @@ const MAIL_LIST_PREVIEW_LINES = [0, 1, 2, 3];
 const MAIL_DOWNLOAD_RANGES = ['1m', '2m', '3m', '6m', 'all'];
 // Size limit for all attachments of one message together, in MB.
 const MAX_ATTACHMENT_MB = [5, 10, 20, 25, 50, 100];
+// How long a message waits before it is sent. Zero means that it is sent at once.
+const UNDO_SEND_SECONDS = [0, 5, 10, 20, 30];
 // Date orders and styles, and 12-hour or 24-hour clock styles.
 const DATE_FORMATS = [
   'mdy-abbr',
@@ -121,6 +126,9 @@ function normalize(raw) {
     }
     if (MAX_ATTACHMENT_MB.includes(raw.maxAttachmentMb)) {
       out.maxAttachmentMb = raw.maxAttachmentMb;
+    }
+    if (UNDO_SEND_SECONDS.includes(raw.undoSendSeconds)) {
+      out.undoSendSeconds = raw.undoSendSeconds;
     }
     if (typeof raw.dateFormat === 'string' && DATE_FORMATS.includes(raw.dateFormat)) {
       out.dateFormat = raw.dateFormat;

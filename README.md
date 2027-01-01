@@ -96,8 +96,10 @@ OAuth limits:
 - Three-pane layout with folders, message list, and reading pane.
 - **Email list preview:** Open **Settings → Reading** to choose how many lines of the email body show under each subject in the email list: No Preview, 1 Line, 2 Lines (default), or 3 Lines. No Preview hides the body text in the list. Cancel in Settings restores the saved choice.
 - **Button customisation:** Open **Settings → Appearance** to choose which buttons show when you open an email and when you write a message. Email view buttons include Reply, Reply All, Forward, Archive, Mark as Spam, Restore / Not Spam, Move, Mark Read / Unread, Star, View Source, and Delete. New message buttons include Bold, Italic, Underline, Bulleted List, Numbered List, Add a Link, Attach, and Save Draft. All buttons show by default. Send and Close always show.
+- **About:** Open **Settings → About**, or **About Daymail** in the account menu at the top, to see the version, report a problem, read the privacy policy, or make a donation through GitHub Sponsors.
 - **Startup and desktop shortcut:** Open **Settings → General** and turn on **Start Daymail When I Sign In to Windows** to add Daymail to your Windows startup apps. Daymail opens when you sign in to Windows. Turn the setting off to remove Daymail from startup apps. The Windows installer creates a **Daymail** shortcut on the Desktop and in the Start menu. In the Windows app, **Settings → General → Desktop Shortcut** can create or update the Desktop shortcut, including for the portable zip. The uninstaller removes the startup entry.
 - **Starred emails:** Open **Settings → Reading** and turn on **Enable Starred Emails** to show the **Starred** folder, the **Starred** filter, and **Star** buttons in the email list and message view. This setting is off by default. When it is off, these star controls are hidden. Stars already saved stay on the server and show again when you turn the setting on.
+- **Contact circles:** Turn off **Show Contact Circles** in **Settings → Reading** to hide the coloured circles with the initials of the sender in the email list and in open emails. Unread messages keep their dot. This setting is on by default.
 - **Folder email counts:** Open **Settings → Reading** and turn on **Show Folder Email Counts** to show a pill with the full server total for each folder, including empty folders, other accounts, and mail older than the download range. The count is stored from the last sync and adjusted after read, move, delete, send, and draft actions. When **Enable Starred Emails** is on, Starred is a view across folders, so its pill shows saved starred mail on this PC and is marked `saved`. A folder whose server total is not known yet also shows `saved`. The setting is off by default. When it is off, pills show unread mail, drafts, and starred mail when starred emails are on.
 - **Reply in a new window:** Open **Settings → Writing** and turn on **Reply in a New Window** to write Reply and Reply All messages in a separate Daymail window. The setting is off by default. Each reply window uses the account that received the message, even if you switch accounts in the main window. Send, Save Draft, and the window close button save or send the message and update the main window. New Message, Forward, and drafts stay in the message panel.
 - Folders synced from your IMAP server: Inbox, Starred, Sent, Drafts, Archive, Spam, Trash, and any custom folders. Nested server folders keep their parent and child order. Select the arrow beside **Inbox** or another folder with children to expand or collapse its child folders. The parent expands on its own when you open a child folder.
@@ -106,6 +108,7 @@ OAuth limits:
 - All / Unread / Starred filters with live counts.
 - Compose, reply, reply all, and forward in a floating panel that can be minimized or expanded. When **Settings → Writing → Reply in a New Window** is on, Reply and Reply All open in a separate window instead.
 - **Address book:** For password accounts, enter the optional CardDAV address in Account Settings. For Google and Microsoft sign-in accounts, Daymail connects the provider address book after sign-in. Daymail syncs those contacts and saves them on this PC. In To, Cc, or Bcc, type a name or email address to see matching contacts. Press Enter or click a contact to add it. Select the address book button next to To to pick from the list.
+- **Undo send:** After you select **Send**, Daymail waits 10 seconds and shows **Undo**. Select it to stop the message and open it again with its text and files. Open **Settings → Writing → Undo Send** to choose 5, 10, 20, or 30 seconds, or to turn it off. If you quit Daymail during the wait, it sends the message first. If sending fails, the message opens again. If Daymail stops before the message is sent, it puts the message in Drafts the next time it starts and tells you.
 - Send over SMTP with To, Cc, and Bcc. Bcc addresses are not written into the message headers.
 - Rich text editor with bold, italic, underline, lists, and links.
 - **Spell check:** Daymail underlines misspelled words while you type. Right-click one to choose a suggestion or **Add to Dictionary**. Open **Settings → Writing** to turn it off or to choose the language. The default is your Windows language. Text is checked on your PC. The dictionary is downloaded from Google once for each language.
@@ -120,7 +123,8 @@ OAuth limits:
 - **New mail notifications:** When background sync finds new unread Inbox mail, Daymail shows a Windows notification with the sender, subject, and account. Notifications also appear when the window is hidden in the notification area. Select a notification to open Daymail. Several new messages in one account show one summary notification. Already read messages and old mail do not cause a notification.
 - **Move to Folder:** Select **Move** in the open message toolbar, or select **Move to Folder** in the bar for checked messages, then choose any Inbox, standard, or custom folder. You can move mail without drag-and-drop. The move also works with **Undo** in the toast.
 - Drag one or more messages from the list to a folder in the sidebar to move them. Checked messages move together in multi-select mode. Drop mail on a folder under **Other Accounts** to move it to that account. Daymail copies the message and its read and star state to the target folder on the server, then deletes it from the source folder. Use **Undo** in the toast to move messages back to the first account and folder.
-- Undo from toast messages after archive, delete, restore, folder moves, bulk actions, and event moves.
+- Undo from toast messages after send, archive, delete, restore, folder moves, bulk actions, event moves, and deleted events.
+- Mail in Trash is deleted forever only after a second click.
 - HTML email bodies are sanitized with DOMPurify before display.
 
 ### Calendar
@@ -154,6 +158,7 @@ The calendar works only with a CalDAV server. Google sign-in accounts connect to
 - App settings (accent colour, email list preview lines, download history range, folder email counts, reply in a new window, hidden email view and compose buttons, mail check interval, Instant Mail, close to notification area, start with Windows, empty Trash on exit, and empty Spam on exit) are saved in `settings.json` in the same folder.
 - The password and OAuth tokens are encrypted with the operating system's secure storage (Windows DPAPI) when available. On systems without a secure key store, Daymail uses a private base64-encoded fallback file.
 - When you disconnect a Google account, Daymail asks Google to revoke the sign-in token before it deletes the local account and cache. After an OAuth disconnect, a short message says whether the provider revoked the sign-in token or whether it was only removed from this PC. Microsoft has no token revocation endpoint, so a Microsoft sign-in is only deleted from this PC; the message says so. Remove Daymail's access in your Microsoft account settings if needed.
+- A message that waits to be sent is saved in the `outbox` folder in the same folder, and removed when it is sent or taken back.
 - OAuth app details you enter in Account Settings are saved in `oauth-apps.json` in the same folder (client secret encrypted). When the client ID comes from environment variables, nothing is written to that file.
 - Synced mail, calendar, address book data, and shown calendar reminders are saved for each account in its own folder under `account-cache` (named with the account id), so each account shows its last sync quickly when you switch to it and does not repeat reminders after a restart. Disconnecting removes that account's entry and its cache folder.
 - The password is sent only to the servers you enter. Daymail has no own backend service.
@@ -285,10 +290,12 @@ electron/            Electron main process, preload bridge, and server services
   spell-check.cjs    Spell check language, and the right-click menu for text
   imap-idle.cjs      Live IMAP IDLE Inbox watcher with reconnect
   mail-service.cjs   IMAP sync, SMTP send, auto-reply send, drafts, flags, moves, attachments
+  outbox.cjs         Messages that wait for Undo Send
   out-of-office.cjs  Out-of-office auto-reply checks and sent-sender state
   caldav-service.cjs CalDAV sync, ICS parsing, event and calendar writes
   carddav-service.cjs CardDAV, Google, and Microsoft address book sync
   html-text.cjs      Conversion between HTML and plain text
+  event-deletes.cjs  Deleted events that wait for Undo
   errors.cjs         Friendly, redacted error messages
 src/                 React app
   components/        Mail, calendar, compose, onboarding, modal, toast UI

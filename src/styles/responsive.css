@@ -6,16 +6,6 @@
 }
 
 @media (max-width: 1300px) {
-  .reader-action span {
-    display: none;
-  }
-
-  .reader-action {
-    justify-content: center;
-    width: 34px;
-    padding: 0;
-  }
-
   .reader-toolbar {
     padding: 0 12px 0 18px;
   }
@@ -518,15 +508,8 @@
   }
 
   .reader-folder-badge {
-    min-width: 0;
     padding: 0 7px;
-    overflow: hidden;
     font-size: 9.5px;
-    text-overflow: ellipsis;
-  }
-
-  .reader-actions {
-    flex-shrink: 0;
   }
 
   .reader-subject {

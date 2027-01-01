@@ -1311,6 +1311,84 @@
   flex-shrink: 0;
 }
 
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 4px 8px;
+}
+
+.about-head strong {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--text);
+}
+
+.about-head span {
+  display: block;
+  min-height: 17px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.about-head p {
+  margin: 5px 0 0;
+  font-size: 12.5px;
+  color: var(--text-soft);
+}
+
+.account-section.about-donate {
+  border-color: rgba(var(--ember-rgb), 0.22);
+  background: var(--ember-tint);
+}
+
+.about-donate p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+
+.about-donate-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-donate-row .btn {
+  flex-shrink: 0;
+}
+
+.about-donate-row small {
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.settings-option.about-link {
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+}
+
+.about-link:hover {
+  background: #f1eee7;
+}
+
+.about-link svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.about-link span {
+  flex: 1;
+}
+
 .settings-select {
   flex-shrink: 0;
   max-width: 245px;

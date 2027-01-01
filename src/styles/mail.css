@@ -184,6 +184,17 @@
   color: var(--danger);
 }
 
+.bulk-icon-btn.is-confirming,
+.bulk-icon-btn.is-confirming:hover {
+  width: auto;
+  padding: 0 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .move-menu-wrap {
   position: relative;
   display: inline-flex;
@@ -305,7 +316,7 @@
 .mail-row {
   position: relative;
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) 24px;
+  grid-template-columns: var(--mail-lead, 40px) minmax(0, 1fr) 24px;
   column-gap: 11px;
   align-items: start;
   padding: 13px 14px 12px 20px;
@@ -316,7 +327,18 @@
 }
 
 .mail-row.no-star {
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: var(--mail-lead, 40px) minmax(0, 1fr);
+}
+
+/* Without the circles, only the unread dot or the select box stays at the left. */
+.mail-row.no-circles {
+  --mail-lead: 10px;
+  column-gap: 9px;
+  padding-left: 14px;
+}
+
+.mail-row.no-circles.is-selecting {
+  --mail-lead: 21px;
 }
 
 .mail-row + .mail-row {
@@ -380,6 +402,18 @@
   box-shadow: 0 0 0 2.5px #fff;
 }
 
+.mail-row.no-circles .mail-avatar-wrap {
+  display: block;
+}
+
+.mail-row.no-circles .unread-dot {
+  top: 4px;
+  left: 1px;
+  width: 8px;
+  height: 8px;
+  box-shadow: none;
+}
+
 .mail-row.is-selected .unread-dot {
   box-shadow: 0 0 0 2.5px var(--ember-tint);
 }
@@ -397,6 +431,10 @@
   transition:
     background 0.15s,
     border-color 0.15s;
+}
+
+.mail-row.no-circles .select-box {
+  margin: 0;
 }
 
 .mail-row.is-checked .select-box {
@@ -625,13 +663,41 @@
   padding: 0 10px 0 16px;
   border-bottom: 1px solid var(--line-soft);
   background: #fff;
+  container-type: inline-size;
+}
+
+/* Only the icons show when the buttons do not fit with their names. Eight buttons need more room. */
+@container (max-width: 655px) {
+  .reader-action span {
+    display: none;
+  }
+
+  .reader-action {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
+}
+
+@container (max-width: 720px) {
+  .reader-actions:has(> :nth-child(8)) .reader-action span {
+    display: none;
+  }
+
+  .reader-actions:has(> :nth-child(8)) .reader-action {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
 }
 
 .reader-folder-badge {
-  display: inline-flex;
-  align-items: center;
+  min-width: 0;
   height: 24px;
   padding: 0 9px;
+  line-height: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 7px;
   background: #f5f3ee;
   font-size: 10.5px;
@@ -643,6 +709,7 @@
 }
 
 .reader-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 1px;
@@ -685,6 +752,22 @@
 .reader-action.is-danger:hover {
   background: #fdecea;
   color: var(--danger);
+}
+
+.reader-action.is-confirming,
+.reader-action.is-confirming:hover {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* The question must show even where the buttons only have icons. */
+.reader-actions .reader-action.is-confirming {
+  width: auto;
+  padding: 0 7px;
+}
+
+.reader-actions .reader-action.is-confirming span {
+  display: inline;
 }
 
 .reader-scroll {

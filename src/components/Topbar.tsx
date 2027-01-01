@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import {
   ChevronDown,
   Copy,
+  Info,
   Minus,
   RefreshCw,
   Search,
@@ -23,6 +24,7 @@ interface TopbarProps {
   account: Contact;
   onOpenAccount: () => void;
   onOpenSettings: () => void;
+  onOpenAbout: () => void;
 }
 
 export function Topbar({
@@ -34,6 +36,7 @@ export function Topbar({
   account,
   onOpenAccount,
   onOpenSettings,
+  onOpenAbout,
 }: TopbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [maximized, setMaximized] = useState(false);
@@ -182,11 +185,21 @@ export function Topbar({
                     <Settings size={15} />
                     Account Settings
                   </button>
+                  <button
+                    type="button"
+                    className="profile-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenAbout();
+                    }}
+                  >
+                    <Info size={15} />
+                    About Daymail
+                  </button>
                 </>
               )}
-              <div className="profile-menu-foot">
-                Daymail 1.0 · {desktop ? 'Windows desktop' : 'Web preview'}
-              </div>
+              {!desktop && <div className="profile-menu-foot">Daymail web preview</div>}
             </div>
           )}
         </div>

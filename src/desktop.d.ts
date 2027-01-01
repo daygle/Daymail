@@ -19,6 +19,7 @@ import type {
   DesktopShortcutStatus,
   DraftResult,
   EmptyFolderResult,
+  EventDeleteChange,
   FolderId,
   FolderMutationResult,
   FolderRoleOverrides,
@@ -31,7 +32,10 @@ import type {
   SpellCheckLanguages,
   OutOfOfficeSettings,
   OAuthSaveAppInput,
-  SentResult,
+  OutboxEvent,
+  OutgoingMessage,
+  RestoredMessage,
+  ReturnedMessage,
   SetDefaultMailResult,
   SignatureFormat,
   SyncFolderChoice,
@@ -51,6 +55,7 @@ declare global {
         isMaximized: () => Promise<boolean>;
         onMaximizedChange: (callback: (maximized: boolean) => void) => () => void;
       };
+      getVersion: () => Promise<string>;
       openExternal: (url: string) => void;
       mailto: {
         onOpen: (callback: (link: MailtoLink) => void) => () => void;
@@ -149,8 +154,14 @@ declare global {
           attachmentId: string;
           accountId?: string;
         }) => Promise<{ attachment: Attachment }>;
-        send: (payload: ComposePayload) => Promise<SentResult>;
         saveDraft: (payload: ComposePayload) => Promise<DraftResult>;
+      };
+      outbox: {
+        send: (message: OutgoingMessage) => Promise<{ id: string }>;
+        undo: (id: string) => Promise<ReturnedMessage | null>;
+        release: (id: string) => Promise<void>;
+        restore: () => Promise<RestoredMessage[]>;
+        onChanged: (callback: (event: OutboxEvent) => void) => () => void;
       };
       settings: {
         get: () => Promise<AppSettings>;
@@ -168,7 +179,6 @@ declare global {
           accountId: string;
           message?: string;
           tone?: ComposeCompletedEvent['tone'];
-          warning?: string | null;
         }) => Promise<boolean>;
         onCloseRequest: (callback: () => void) => () => void;
         onCompleted: (callback: (event: ComposeCompletedEvent) => void) => () => void;
@@ -180,8 +190,10 @@ declare global {
         deleteEvent: (payload: {
           id: string;
           scope?: 'single' | 'series';
-          accountId?: string;
-        }) => Promise<CalendarChangeResult>;
+          accountId: string;
+        }) => Promise<{ id: string }>;
+        undoDelete: (id: string) => Promise<boolean>;
+        onDeleteChanged: (callback: (change: EventDeleteChange) => void) => () => void;
         createCalendar: (payload: {
           name: string;
           color: string;

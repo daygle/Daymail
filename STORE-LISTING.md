@@ -11,10 +11,13 @@ MAIL
 - Connect several accounts over IMAP and SMTP
 - Read and write mail in a three-pane window
 - Move messages between folders and accounts with drag and drop
+- Take back a message for a few seconds after you send it
 - Undo after you archive, delete, or move a message
 - Search the mail on your PC and on your server
 - Create rules that move new mail to a folder
 - Add a signature and an out-of-office reply for each account
+- Check your spelling while you type
+- Open email links from web pages and other apps in Daymail
 
 CALENDAR
 - Sync calendars over CalDAV
@@ -46,13 +49,13 @@ Mail and calendar in one Windows app. Daymail connects directly to your own IMAP
 2. Calendar with month, week, and agenda views
 3. Notifications for new mail and calendar reminders
 4. Rules that sort new mail into folders
-5. Undo for archive, delete, and move
+5. Undo for send, archive, delete, and move
 6. Remote images blocked until you allow them
 7. No advertising and no tracking
 
-## Search terms
+## Keywords (limit: 7)
 
-`email`, `mail client`, `imap`, `calendar`, `caldav`, `contacts`
+`email`, `mail client`, `email app`, `imap`, `calendar`, `caldav`, `contacts`
 
 ## Other fields
 
@@ -61,7 +64,9 @@ Mail and calendar in one Windows app. Daymail connects directly to your own IMAP
 | Category | Productivity |
 | Privacy policy URL | `https://github.com/daygle/daymail/blob/main/PRIVACY.md` (the repository must be public) |
 | 1:1 app tile icon | [`store/Square300x300AppTileIcon.png`](store/Square300x300AppTileIcon.png) |
-| Copyright | `Copyright © 2026 daygle` |
+| Copyright and trademark info | `Copyright © 2026 daygle` |
+| Developed by | `daygle` |
+| What's new, Short title, Voice title, Additional license terms | Leave empty for the first version |
 | Restricted capabilities | The `runFullTrust` text in [RELEASE.md](RELEASE.md) |
 | Notes for certification | A test mail account. See [RELEASE.md](RELEASE.md) |
 

@@ -827,7 +827,7 @@ async function testAccountSwitchSyncDisconnect(call, servers, store) {
   assert.deepEqual(calendarTitles(calendarB), ['Second account event']);
 
   // Send through the local SMTP server and save the copy in Sent.
-  const sent = await call('mail:send', {
+  const sent = await sendMail({
     to: [{ name: '', email: 'friend@example.org' }],
     cc: [],
     bcc: [],
@@ -846,7 +846,7 @@ async function testAccountSwitchSyncDisconnect(call, servers, store) {
   assert.ok(mailSubjects(await call('mail:cached')).includes('Regression sent mail'));
 
   // A reply window keeps its account even when the active account changes.
-  const sentForA = await call('mail:send', {
+  const sentForA = await sendMail({
     accountId: accountA.id,
     to: [{ name: '', email: 'friend@example.org' }],
     cc: [],
@@ -876,7 +876,7 @@ async function testAccountSwitchSyncDisconnect(call, servers, store) {
     'a draft for another account must not appear in the active account cache',
   );
   await assert.rejects(
-    call('mail:send', {
+    sendMail({
       accountId: 'missing-account',
       to: [{ name: '', email: 'friend@example.org' }],
       cc: [],
@@ -1487,7 +1487,7 @@ async function testSeriesEditMoveAllDay(call, servers) {
   // Delete one occurrence: the series stays and gains one EXDATE.
   const deletedOccurrenceMs = Date.UTC(2027, 2, 17, 10, 0);
   const deleteTarget = findSeriesOccurrence(edited.events, 'editable.ics', deletedOccurrenceMs);
-  const afterDeleteOne = await call('calendar:delete-event', {
+  const afterDeleteOne = await deleteEvent({
     id: deleteTarget.id,
     scope: 'single',
   });
@@ -1506,7 +1506,7 @@ async function testSeriesEditMoveAllDay(call, servers) {
 
   // Delete the whole series: the server resource is removed.
   const remainingOccurrence = editableAfterDelete[0];
-  const afterDeleteSeries = await call('calendar:delete-event', {
+  const afterDeleteSeries = await deleteEvent({
     id: remainingOccurrence.id,
     scope: 'series',
   });
@@ -1769,11 +1769,13 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
       mailListPreviewLines: 2,
       mailDownloadRange: '1m',
       maxAttachmentMb: 20,
+      undoSendSeconds: 10,
       dateFormat: 'mdy-abbr',
       timeFormat: '12h',
       replyInNewWindow: false,
       showFolderCounts: false,
       starredEmails: false,
+      contactCircles: true,
       spellCheck: true,
       spellCheckLanguage: 'system',
       hiddenMailButtons: [],
@@ -1792,11 +1794,13 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
     maxAttachmentMb: 50,
+    undoSendSeconds: 30,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    contactCircles: false,
     spellCheck: false,
     spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
@@ -1814,11 +1818,13 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     mailListPreviewLines: 3,
     mailDownloadRange: '3m',
     maxAttachmentMb: 50,
+    undoSendSeconds: 30,
     dateFormat: 'dmy-slash',
     timeFormat: '24h',
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    contactCircles: false,
     spellCheck: false,
     spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
@@ -1846,11 +1852,13 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     mailListPreviewLines: 9,
     mailDownloadRange: '12m',
     maxAttachmentMb: 7,
+    undoSendSeconds: 7,
     dateFormat: 'neon-date',
     timeFormat: '25h',
     replyInNewWindow: 'yes',
     showFolderCounts: 'yes',
     starredEmails: 'yes',
+    contactCircles: 'yes',
     spellCheck: 'yes',
     spellCheckLanguage: '../en',
     hiddenMailButtons: ['delete', 'made-up', 'delete', 7],
@@ -1863,6 +1871,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
   );
   assert.equal(invalidSettings.mailCheckInterval, 60, 'an unknown check interval must fall back');
   assert.equal(invalidSettings.maxAttachmentMb, 20, 'an unknown attachment limit must fall back');
+  assert.equal(invalidSettings.undoSendSeconds, 10, 'an unknown undo time must fall back');
   assert.equal(invalidSettings.instantMail, true, 'a non-boolean Instant Mail value must fall back');
   assert.equal(
     invalidSettings.replyInNewWindow,
@@ -1879,6 +1888,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     false,
     'a non-boolean starred emails value must fall back to off',
   );
+  assert.equal(invalidSettings.contactCircles, true, 'a non-boolean circle value must fall back');
   assert.equal(invalidSettings.spellCheck, true, 'a non-boolean spell check value must fall back');
   assert.equal(
     invalidSettings.spellCheckLanguage,
@@ -3482,7 +3492,7 @@ async function testFolderRoles(call) {
     const listed = (await call('account:list'))[0];
     assert.equal(listed.unread, 1, 'the unread badge must count the chosen Inbox folder');
 
-    const sent = await call('mail:send', {
+    const sent = await sendMail({
       to: [{ name: 'Friend', email: 'friend@example.org' }],
       cc: [],
       bcc: [],
@@ -4709,7 +4719,7 @@ async function testPerServerCredentials(call, servers, store) {
 
     const syncedMail = await call('mail:sync');
     assert.ok(mailSubjects(syncedMail).includes('Per-server login inbox'));
-    const sent = await call('mail:send', {
+    const sent = await sendMail({
       to: [{ name: '', email: 'friend@example.org' }],
       cc: [],
       bcc: [],
@@ -6630,6 +6640,7 @@ async function testMailtoSupport(call) {
     assert.deepEqual(await call('mailto:set-default'), { settingsOpened: false });
     assert.equal(await call('mailto:is-default'), false);
   }
+  assert.equal(await call('app:version'), app.getVersion());
   console.log('MAILTO_SUPPORT ok');
 }
 
@@ -6802,12 +6813,165 @@ function testTrayStatus() {
   console.log('TRAY_STATUS ok');
 }
 
+function deleteEvent(payload) {
+  return require(path.join(ELECTRON_DIR, 'caldav-service.cjs')).deleteEvent(payload);
+}
+
+function sendMail(payload) {
+  return require(path.join(ELECTRON_DIR, 'mail-service.cjs')).sendMail(payload);
+}
+
+/** Messages that wait before they are sent: undo, failures, quitting, and a crash. */
+async function testOutbox() {
+  const { createOutbox } = require(path.join(ELECTRON_DIR, 'outbox.cjs'));
+  const directory = path.join(DATA_ROOT, 'outbox-test');
+  const files = () => (fs.existsSync(directory) ? fs.readdirSync(directory) : []);
+  const sent = [];
+  const drafts = [];
+  let events = [];
+  let seconds = 30;
+  let failure = null;
+  const create = () =>
+    createOutbox({
+      directory: () => directory,
+      sendMail: async (payload) => {
+        if (failure) throw new Error(failure);
+        sent.push(payload);
+        return { sentEmail: null, folders: [], warning: null };
+      },
+      saveDraft: async (payload) => {
+        if (failure) throw new Error(failure);
+        drafts.push(payload);
+      },
+      hasAccount: (id) => id === 'account-1',
+      delaySeconds: () => seconds,
+      notify: (event) => events.push(event),
+    });
+  const statuses = () => events.map((event) => event.status);
+  const message = (subject, accountId = 'account-1') => ({
+    accountId,
+    label: 'Sam',
+    message: { to: [{ name: '', email: 'sam@example.org' }], subject, html: '<p>Hi</p>' },
+    compose: { subject, body: '<p>Hi</p>', attachments: [{ id: 'att-0', dataUrl: 'data:,x' }] },
+  });
+
+  // Undo gives the whole message back. It is never sent.
+  let outbox = create();
+  const first = await outbox.add(message('Undo'));
+  assert.deepEqual(statuses(), ['waiting']);
+  assert.equal(files().length, 1, 'a waiting message must be saved on disk');
+  assert.ok(outbox.isBusy());
+  assert.deepEqual(outbox.undo(first.id).compose, message('Undo').compose);
+  assert.equal(outbox.undo(first.id), null, 'a message can only be taken back once');
+  assert.equal(files().length, 1, 'the copy must stay until the editor has the message');
+  await outbox.release(first.id);
+  assert.deepEqual(files(), []);
+  await outbox.flush();
+  assert.equal(sent.length, 0, 'a message that was taken back must not be sent');
+
+  // Quitting sends the messages that still wait, with their files.
+  events = [];
+  const second = await outbox.add(message('Quit'));
+  await outbox.flush();
+  assert.deepEqual(statuses(), ['waiting', 'sending', 'sent']);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].accountId, 'account-1');
+  assert.equal(sent[0].attachments.length, 1);
+  assert.equal(outbox.undo(second.id), null, 'a sent message cannot be taken back');
+  assert.deepEqual(files(), []);
+  assert.ok(!outbox.isBusy());
+
+  // When the delay is off, the message is sent at once.
+  events = [];
+  seconds = 0;
+  await outbox.add(message('At once'));
+  await outbox.flush();
+  assert.deepEqual(statuses(), ['sending', 'sent']);
+
+  // A message that could not be sent comes back with its text.
+  events = [];
+  failure = 'The server is not available.';
+  const failed = await outbox.add(message('Refused'));
+  await outbox.flush();
+  assert.deepEqual(statuses(), ['sending', 'failed']);
+  assert.equal(events[1].error, failure);
+  assert.equal(events[1].compose.subject, 'Refused');
+  assert.equal(files().length, 1);
+  assert.deepEqual(await outbox.restore(), [], 'a message of this run must stay with the editor');
+
+  // After a crash, the message goes to Drafts as soon as the server answers.
+  outbox = create();
+  assert.deepEqual(await outbox.restore(), [
+    { label: 'Sam', accountId: 'account-1', saved: false },
+  ]);
+  assert.equal(files().length, 1, 'the message must be kept when the draft cannot be saved');
+  failure = null;
+  assert.deepEqual(await outbox.restore(), [{ label: 'Sam', accountId: 'account-1', saved: true }]);
+  assert.equal(drafts[0].subject, 'Refused');
+  assert.equal(drafts[0].attachments.length, 1);
+  assert.deepEqual(files(), []);
+  assert.equal(outbox.undo(failed.id), null);
+
+  // A message of an account that was removed is deleted with it.
+  seconds = 30;
+  await outbox.add(message('Removed', 'account-2'));
+  assert.deepEqual(await create().restore(), []);
+  assert.deepEqual(files(), []);
+}
+
+/** Deleted events wait before the server deletes them, so that Undo can keep them. */
+async function testEventDeletes() {
+  const { createEventDeletes } = require(path.join(ELECTRON_DIR, 'event-deletes.cjs'));
+  const deleted = [];
+  const events = [];
+  const create = (delayMs) =>
+    createEventDeletes({
+      deleteEvent: async (payload) => {
+        if (payload.id === 'refused') throw new Error('The server refused.');
+        deleted.push(payload);
+        return { events: [], calendarIds: [] };
+      },
+      delayMs,
+      notify: (event) => events.push(event),
+    });
+  const waiting = create(60000);
+  const first = waiting.add({ id: 'first', scope: 'series', accountId: 'account-1' });
+  assert.ok(waiting.isBusy());
+  assert.equal(waiting.undo(first.id), true);
+  assert.equal(waiting.undo(first.id), false, 'an event can only be kept once');
+  await waiting.flush();
+  assert.deepEqual(deleted, [], 'an event that was kept must not be deleted');
+
+  waiting.add({ id: 'second', accountId: 'account-1' });
+  waiting.add({ id: 'refused', accountId: 'account-1' });
+  const last = waiting.add({ id: 'third', scope: 'series', accountId: 'account-1' });
+  await waiting.flush();
+  assert.deepEqual(deleted, [
+    { id: 'second', scope: 'single', accountId: 'account-1' },
+    { id: 'third', scope: 'series', accountId: 'account-1' },
+  ]);
+  assert.deepEqual(
+    events.map((event) => event.status),
+    ['deleted', 'failed', 'deleted'],
+  );
+  assert.equal(waiting.undo(last.id), false);
+  assert.ok(!waiting.isBusy());
+
+  const soon = create(10);
+  soon.add({ id: 'timed', accountId: 'account-1' });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(deleted.at(-1).id, 'timed', 'the event must be deleted after the wait');
+  assert.throws(() => soon.add({ id: 'no-account' }), /could not find/);
+}
+
 async function run() {
   const servers = await startServers();
   try {
     const call = captureIpcHandlers();
     const store = require(path.join(ELECTRON_DIR, 'account-store.cjs'));
     await testMailtoSupport(call);
+    await testOutbox();
+    await testEventDeletes();
     testMailNotifications();
     testTrayStatus();
     testCalendarReminderTiming();

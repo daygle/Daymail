@@ -30,6 +30,7 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 let quitPhase = 'idle';
+let undoable = null;
 let trayHintShown = false;
 let rendererReady = false;
 const pendingMailto = [];
@@ -47,7 +48,7 @@ const ICON_TYPE = process.platform === 'win32' ? 'ico' : 'png';
 const APP_ICON = path.join(BUILD_DIR, `icon.${ICON_TYPE}`);
 const isSafeExternal = (url) => /^(https?:|mailto:)/i.test(url || '');
 const COMPOSE_IPC_CHANNELS = new Set([
-  'mail:send',
+  'outbox:send',
   'mail:save-draft',
   'settings:get',
   'contacts:cached',
@@ -506,14 +507,12 @@ ipcMain.handle('compose:notify-updated', (event, payload) => {
     return { ok: false, error: 'This request is not allowed.' };
   }
   const accountId = payload && typeof payload.accountId === 'string' ? payload.accountId : '';
-  const warning =
-    payload && typeof payload.warning === 'string' && payload.warning ? payload.warning : null;
   const message = payload && typeof payload.message === 'string' ? payload.message : '';
   const tone =
     payload && ['success', 'error', 'info'].includes(payload.tone) ? payload.tone : 'success';
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('sync:updated', { accountId });
-    mainWindow.webContents.send('compose:completed', { message, tone, warning });
+    mainWindow.webContents.send('compose:completed', { message, tone });
   }
   return { ok: true, data: true };
 });
@@ -566,7 +565,18 @@ if (!gotLock) {
         session: session.defaultSession,
         settings: settingsStore.getSettings(),
       });
-      registerIpcHandlers({
+      undoable = registerIpcHandlers({
+        onEventDelete: (change) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('calendar:delete-changed', change);
+          }
+        },
+        onOutboxChanged: (change) => {
+          if (!mainWindow || mainWindow.isDestroyed()) return;
+          mainWindow.webContents.send('outbox:changed', change);
+          // The message opens again in the window, so show it.
+          if (change.status === 'failed' && !mainWindow.isVisible()) showMainWindow();
+        },
         onStateChanged: () => {
           void updateTrayStatus();
         },
@@ -603,10 +613,12 @@ if (!gotLock) {
       return;
     }
     const quitSettings = settingsStore.getSettings();
-    if (!quitSettings.emptyTrashOnExit && !quitSettings.emptySpamOnExit) return;
+    const waiting = Boolean(undoable && undoable.isBusy());
+    if (!waiting && !quitSettings.emptyTrashOnExit && !quitSettings.emptySpamOnExit) return;
     event.preventDefault();
     quitPhase = 'cleaning';
-    void runQuitCleanup()
+    void (waiting ? undoable.flush() : Promise.resolve())
+      .then(() => runQuitCleanup())
       .catch((error) => {
         console.warn('Daymail could not empty Trash or Spam on exit:', error && error.message);
       })

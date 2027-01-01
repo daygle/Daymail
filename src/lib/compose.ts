@@ -1,4 +1,10 @@
-import type { Attachment, ComposeBaseline, ComposePayload, ComposeState } from '../types';
+import type {
+  Attachment,
+  ComposeBaseline,
+  ComposePayload,
+  ComposeState,
+  OutgoingMessage,
+} from '../types';
 import { DEFAULT_MAX_ATTACHMENT_MB } from '../data/options';
 import { htmlToText, parseAddressList, readFileAsDataUrl, uid } from './utils';
 
@@ -15,6 +21,15 @@ export function composeBaseline(compose: ComposeState): ComposeBaseline {
 
 export function withComposeBaseline<T extends ComposeState>(compose: T): T {
   return compose.baseline ? compose : { ...compose, baseline: composeBaseline(compose) };
+}
+
+/** A message that was not sent after all. It always counts as not saved yet. */
+export function withoutComposeBaseline(compose: ComposeState): ComposeState {
+  return {
+    ...compose,
+    minimized: false,
+    baseline: { to: '', cc: '', bcc: '', subject: '', body: '', attachmentIds: [] },
+  };
 }
 
 export function isComposeDirty(compose: ComposeState): boolean {
@@ -56,6 +71,15 @@ export function composePayload(compose: ComposeState, accountId?: string): Compo
     html: compose.body,
     attachments: compose.attachments,
   };
+}
+
+export function outgoingMessage(
+  compose: ComposeState,
+  accountId: string,
+  label: string,
+): OutgoingMessage {
+  const { attachments: _files, ...message } = composePayload(compose);
+  return { accountId, label, message, compose };
 }
 
 /** Check the recipients. Returns a short label for them, or an error to show. */

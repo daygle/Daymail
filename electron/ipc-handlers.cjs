@@ -1,5 +1,6 @@
 'use strict';
 
+const path = require('node:path');
 const { app, ipcMain, session, shell } = require('electron');
 const store = require('./account-store.cjs');
 const {
@@ -15,6 +16,8 @@ const {
 } = require('./account-config.cjs');
 const { describeError } = require('./errors.cjs');
 const mail = require('./mail-service.cjs');
+const { createOutbox } = require('./outbox.cjs');
+const { createEventDeletes } = require('./event-deletes.cjs');
 const calendar = require('./caldav-service.cjs');
 const contacts = require('./carddav-service.cjs');
 const oauth = require('./oauth-service.cjs');
@@ -178,6 +181,25 @@ function registerIpcHandlers(options = {}) {
     options && typeof options.onStateChanged === 'function' ? options.onStateChanged : null;
   authorizeSender =
     options && typeof options.authorizeSender === 'function' ? options.authorizeSender : null;
+  const outbox = createOutbox({
+    directory: () => path.join(app.getPath('userData'), 'outbox'),
+    sendMail: (payload) =>
+      mail.sendMail(payload).catch((error) => {
+        console.warn('Daymail could not send a message:', error && error.message);
+        throw new Error(describeError(error, 'mail', []));
+      }),
+    saveDraft: mail.saveDraft,
+    hasAccount: (accountId) => Boolean(store.getPublicAccount(accountId)),
+    delaySeconds: () => settingsStore.getSettings().undoSendSeconds,
+    notify: (change) => {
+      if (options && typeof options.onOutboxChanged === 'function') options.onOutboxChanged(change);
+    },
+  });
+  handle('outbox:send', (message) => outbox.add(message || {}));
+  handle('outbox:undo', (payload) => outbox.undo(payload && payload.id));
+  handle('outbox:release', (payload) => outbox.release(payload && payload.id));
+  handle('outbox:restore', () => outbox.restore());
+
   handle('account:get', () => store.getPublicAccount());
   handle('account:list', async () =>
     Promise.all(
@@ -341,6 +363,7 @@ function registerIpcHandlers(options = {}) {
   handle('oauth:connect', (input) => oauth.connect(input || {}));
   handle('oauth:cancel', () => oauth.cancel());
 
+  handle('app:version', () => app.getVersion());
   handle('settings:get', () => settingsStore.getSettings());
   handle('settings:save', (input) => {
     const current = settingsStore.getSettings();
@@ -421,7 +444,6 @@ function registerIpcHandlers(options = {}) {
   handle('mail:empty-spam', (payload) => mail.emptySpamFor(payload && payload.accountId));
   handle('mail:get-source', (payload) => mail.getSource(payload || {}));
   handle('mail:download-attachment', (payload) => mail.downloadAttachment(payload || {}));
-  handle('mail:send', (payload) => mail.sendMail(payload || {}));
   handle('mail:save-draft', (payload) => mail.saveDraft(payload || {}));
 
   handle('calendar:cached', (payload) =>
@@ -430,14 +452,43 @@ function registerIpcHandlers(options = {}) {
   handle('calendar:sync', (payload) =>
     calendar.syncCalendar(payload && payload.accountId),
   );
-  handle('calendar:save-event', (event) => calendar.saveEvent(event || {}));
-  handle('calendar:delete-event', (payload) => calendar.deleteEvent(payload || {}));
+  const eventDeletes = createEventDeletes({
+    deleteEvent: (payload) =>
+      calendar.deleteEvent(payload).catch((error) => {
+        console.warn('Daymail could not delete an event:', error && error.message);
+        throw new Error(describeError(error, 'CalDAV', []));
+      }),
+    delayMs: 7000,
+    notify: (change) => {
+      if (options && typeof options.onEventDelete === 'function') options.onEventDelete(change);
+    },
+  });
+  handle('calendar:save-event', async (event) => {
+    // A change to a series can move the occurrence that waits to be deleted.
+    await eventDeletes.flush();
+    return calendar.saveEvent(event || {});
+  });
+  handle('calendar:delete-event', (payload) => eventDeletes.add(payload || {}));
+  handle('calendar:undo-delete', (payload) => eventDeletes.undo(payload && payload.id));
   handle('calendar:create', (payload) => calendar.createCalendar(payload || {}));
   handle('contacts:cached', (payload) =>
     contacts.getCachedContacts(payload && payload.accountId),
   );
   handle('contacts:sync', (payload) => contacts.syncContacts(payload && payload.accountId));
   handle('sync:instant-status', () => backgroundSync.getInstantMailStatus());
+
+  /** Finish what still waits for Undo before Daymail quits. */
+  return {
+    isBusy: () => outbox.isBusy() || eventDeletes.isBusy(),
+    flush: async (timeoutMs = 30000) => {
+      let timer = null;
+      const limit = new Promise((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      });
+      await Promise.race([Promise.all([outbox.flush(), eventDeletes.flush()]), limit]);
+      clearTimeout(timer);
+    },
+  };
 }
 
 module.exports = { registerIpcHandlers };

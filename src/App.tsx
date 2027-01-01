@@ -29,8 +29,10 @@ import type {
   MailActionResult,
   MailFilter,
   MailListPreviewLines,
+  MailSyncResult,
   MailViewButtonId,
   MailtoLink,
+  OutboxEvent,
   TimeFormat,
   Toast,
   View,
@@ -48,8 +50,10 @@ import {
   checkRecipients,
   composePayload,
   isComposeDirty,
+  outgoingMessage,
   readAttachments,
   withComposeBaseline,
+  withoutComposeBaseline,
 } from './lib/compose';
 import { AccountModal } from './components/AccountModal';
 import { AppLoading, DesktopRequired, OnboardingScreen } from './components/Onboarding';
@@ -58,7 +62,7 @@ import { ComposePanel } from './components/ComposePanel';
 import { EventModal } from './components/EventModal';
 import { MailList } from './components/MailList';
 import { ReaderPane } from './components/ReaderPane';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsSectionId } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { SourceModal } from './components/SourceModal';
 import { ToastHost } from './components/ToastHost';
@@ -89,6 +93,27 @@ function groupByFolder(emails: Email[]): Map<string, string[]> {
     groups.get(email.folder)!.push(email.id);
   }
   return groups;
+}
+
+/** A message that waits for the editor, such as one that could not be sent. */
+interface ReturnedCompose {
+  accountId: string;
+  compose: ComposeState;
+  error: string | null;
+  outboxId?: string;
+}
+
+/** An event that can still be brought back with Undo. */
+interface DeletedEvent {
+  id: string;
+  eventId: string;
+  scope: EventEditScope;
+}
+
+/** All occurrences of one series have the same address before the last "#". */
+function seriesKey(eventId: string): string {
+  const index = eventId.lastIndexOf('#');
+  return index < 0 ? eventId : eventId.slice(0, index);
 }
 
 type FlagChange = Partial<Pick<Email, 'read' | 'starred'>>;
@@ -136,7 +161,7 @@ export default function App() {
   const [accountChecked, setAccountChecked] = useState(!desktop);
   const [accountModal, setAccountModal] = useState<'edit' | 'add' | null>(null);
   const [accountToEdit, setAccountToEdit] = useState<AccountPublic | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const [sourceEmail, setSourceEmail] = useState<Email | null>(null);
   const [downloadingEmail, setDownloadingEmail] = useState(false);
   const [accentColor, setAccentColor] = useState<AccentColor>(DEFAULT_ACCENT);
@@ -148,14 +173,19 @@ export default function App() {
   const [replyInNewWindow, setReplyInNewWindow] = useState(false);
   const [showFolderCounts, setShowFolderCounts] = useState(false);
   const [starredEmails, setStarredEmails] = useState(false);
+  const [contactCircles, setContactCircles] = useState(true);
   const [hiddenMailButtons, setHiddenMailButtons] = useState<MailViewButtonId[]>([]);
   const [hiddenComposeButtons, setHiddenComposeButtons] = useState<ComposeButtonId[]>([]);
   const [mailFolders, setMailFolders] = useState<FolderMeta[]>([]);
   const accountRef = useRef<AccountPublic | null>(null);
   const initialSyncDoneRef = useRef(false);
   const syncSeqRef = useRef(0);
+  const mailChangesRef = useRef({ count: 0, pending: new Map<Promise<unknown>, string>() });
   const searchSeqRef = useRef(0);
   const favoriteSavingRef = useRef(false);
+  const sendToastsRef = useRef(new Map<string, number>());
+  const outboxRestoredRef = useRef(false);
+  const deleteToastsRef = useRef(new Map<string, number>());
 
   const refreshAccounts = useCallback(() => {
     if (!desktop) return;
@@ -187,6 +217,7 @@ export default function App() {
           setReplyInNewWindow(Boolean(saved.replyInNewWindow));
           setShowFolderCounts(Boolean(saved.showFolderCounts));
           setStarredEmails(Boolean(saved.starredEmails));
+          setContactCircles(saved.contactCircles !== false);
           setHiddenMailButtons(
             Array.isArray(saved.hiddenMailButtons) ? saved.hiddenMailButtons : [],
           );
@@ -207,7 +238,20 @@ export default function App() {
 
   const [emails, setEmails] = useState<Email[]>([]);
   const [calendars, setCalendars] = useState<Calendar[]>([]);
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [syncedEvents, setEvents] = useState<CalendarEvent[]>([]);
+  const [deletedEvents, setDeletedEvents] = useState<DeletedEvent[]>([]);
+  /** Without the events that wait to be deleted. */
+  const events = useMemo(() => {
+    if (deletedEvents.length === 0) return syncedEvents;
+    return syncedEvents.filter(
+      (event) =>
+        !deletedEvents.some((deleted) =>
+          deleted.scope === 'series'
+            ? seriesKey(event.id) === seriesKey(deleted.eventId)
+            : event.id === deleted.eventId,
+        ),
+    );
+  }, [syncedEvents, deletedEvents]);
   const [contacts, setContacts] = useState<Contact[]>([]);
 
   const [view, setView] = useState<View>('mail');
@@ -234,6 +278,7 @@ export default function App() {
   }, [starredEmails]);
 
   const [compose, setCompose] = useState<ComposeState | null>(null);
+  const [returnedMessages, setReturnedMessages] = useState<ReturnedCompose[]>([]);
   const [pendingMailto, setPendingMailto] = useState<MailtoLink | null>(null);
   const [composeError, setComposeError] = useState<string | null>(null);
   const [composeBusy, setComposeBusy] = useState<'send' | 'draft' | null>(null);
@@ -261,11 +306,15 @@ export default function App() {
     (message: string, options: Omit<Toast, 'id' | 'message'> = {}) => {
       const id = (toastCounter.current += 1);
       const toast: Toast = { id, message, ...options };
-      setToasts((previous) => [...previous.slice(-2), toast]);
+      setToasts((previous) => {
+        const recent = previous.filter((item) => !item.keep).slice(-2);
+        return [...previous.filter((item) => item.keep || recent.includes(item)), toast];
+      });
       window.setTimeout(
         () => setToasts((previous) => previous.filter((item) => item.id !== id)),
-        toast.actionLabel ? 6500 : 4200,
+        toast.duration ?? (toast.actionLabel ? 6500 : 4200),
       );
+      return id;
     },
     [],
   );
@@ -446,6 +495,42 @@ export default function App() {
     [setEvents],
   );
 
+  /** Note a change to mail until the server has it. See latestMail. */
+  const trackMailChange = <T,>(accountId: string, request: Promise<T>): Promise<T> => {
+    const changes = mailChangesRef.current;
+    changes.count += 1;
+    changes.pending.set(request, accountId);
+    const done = () => {
+      changes.pending.delete(request);
+    };
+    request.then(done, done);
+    return request;
+  };
+
+  /**
+   * Load mail that is as new as the list on screen. When the user opens, moves,
+   * or deletes a message in the meantime, the loaded mail does not have that
+   * change and would undo it on screen. Then wait for the change and load again.
+   */
+  const latestMail = useCallback(
+    async (accountId: string, load: () => Promise<MailSyncResult>): Promise<MailSyncResult> => {
+      const changes = mailChangesRef.current;
+      const pending = () =>
+        [...changes.pending].filter(([, id]) => id === accountId).map(([request]) => request);
+      let before = changes.count;
+      let busy = pending().length > 0;
+      let result = await load();
+      while (busy || changes.count !== before) {
+        await Promise.allSettled(pending());
+        before = changes.count;
+        busy = false;
+        result = { ...result, ...(await window.daymail!.mail.cached(accountId)) };
+      }
+      return result;
+    },
+    [],
+  );
+
   const syncEverything = useCallback(
     async (quiet: boolean) => {
       const bridge = typeof window !== 'undefined' ? window.daymail : undefined;
@@ -456,7 +541,7 @@ export default function App() {
       setSyncing(true);
       const problems: string[] = [];
       try {
-        const result = await bridge.mail.sync(current.id);
+        const result = await latestMail(current.id, () => bridge.mail.sync(current.id));
         if (stale()) return;
         applyFolders(result.folders);
         setEmails(result.emails);
@@ -508,7 +593,7 @@ export default function App() {
         pushToast(message, { tone: 'success' });
       }
     },
-    [applyCalendars, applyFolders, pushToast],
+    [applyCalendars, applyFolders, latestMail, pushToast],
   );
 
   const resetWorkspace = () => {
@@ -536,13 +621,13 @@ export default function App() {
     setCalendarDate(startOfDay(new Date()));
     setSelectedDate(null);
     setEventModal(null);
-    setSettingsOpen(false);
+    setSettingsSection(null);
   };
 
   const loadCachedWorkspace = async (target: AccountPublic) => {
     if (!desktop) return;
     try {
-      const cachedMail = await desktop.mail.cached(target.id);
+      const cachedMail = await latestMail(target.id, () => desktop.mail.cached(target.id));
       if (accountRef.current?.id !== target.id) return;
       if (cachedMail.folders.length > 0 || cachedMail.emails.length > 0) {
         setMailFolders(cachedMail.folders);
@@ -627,7 +712,6 @@ export default function App() {
   useEffect(() => {
     if (!desktop?.compose?.onCompleted) return undefined;
     return desktop.compose.onCompleted((event) => {
-      if (event.warning) pushToast(event.warning, { tone: 'error' });
       if (event.message) pushToast(event.message, { tone: event.tone || 'success' });
     });
   }, [desktop, pushToast]);
@@ -642,8 +726,7 @@ export default function App() {
     const accountId = account.id;
     setServerSearchStatus('searching');
     const timer = window.setTimeout(() => {
-      desktop.mail
-        .search({ query, accountId })
+      latestMail(accountId, () => desktop.mail.search({ query, accountId }))
         .then((result) => {
           if (searchSeqRef.current !== seq || accountRef.current?.id !== accountId) return;
           setMailFolders((previous) =>
@@ -666,7 +749,7 @@ export default function App() {
         });
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [desktop, account, query]);
+  }, [desktop, account, latestMail, query]);
 
   const openAccountEditor = (target: AccountPublic | null = null) => {
     if (!desktop) return;
@@ -692,7 +775,7 @@ export default function App() {
 
   const handleOpenSettings = () => {
     if (!desktop) return;
-    setSettingsOpen(true);
+    setSettingsSection('general');
   };
 
   const activateAccount = (target: AccountPublic, initialFolder?: FolderId) => {
@@ -704,7 +787,8 @@ export default function App() {
     resetWorkspace();
     if (initialFolder) setFolder(initialFolder);
     setSyncing(false);
-    setToasts([]);
+    // A message that waits to be sent can still be taken back.
+    setToasts((previous) => previous.filter((toast) => toast.keep));
     void (async () => {
       await loadCachedWorkspace(target);
       if (accountRef.current?.id === target.id) await syncEverything(false);
@@ -1010,15 +1094,21 @@ export default function App() {
   const openCompose = (next: ComposeState) => {
     if (compose && isComposeDirty(compose)) {
       const previousCompose = compose;
+      const accountId = accountRef.current?.id ?? '';
       void (async () => {
         try {
           await persistDraftFromCompose(previousCompose);
           pushToast('Previous message saved to Drafts', { tone: 'info' });
         } catch (error) {
-          pushToast(
-            errorMessage(error, 'The previous message could not be saved to Drafts.'),
-            { tone: 'error' },
+          const message = errorMessage(
+            error,
+            'The previous message could not be saved to Drafts.',
           );
+          pushToast(message, { tone: 'error' });
+          setReturnedMessages((previous) => [
+            ...previous,
+            { accountId, compose: previousCompose, error: message },
+          ]);
         }
       })();
     }
@@ -1309,39 +1399,131 @@ export default function App() {
 
     setComposeBusy('send');
     setComposeError(null);
-    const accountId = accountRef.current.id;
     try {
-      const result = await bridge.mail.send(composePayload(compose, accountId));
-      if (result.warning) pushToast(result.warning, { tone: 'error' });
-      pushToast(`Message sent to ${recipients.label}`, { tone: 'success' });
-      if (accountRef.current?.id !== accountId) return;
-      const draftId = compose.draftId;
-      setEmails((previous) => {
-        const withoutDraft = draftId
-          ? previous.filter((email) => email.id !== draftId)
-          : previous;
-        if (result.sentEmail) {
-          return [
-            result.sentEmail,
-            ...withoutDraft.filter((email) => email.id !== result.sentEmail!.id),
-          ];
-        }
-        return withoutDraft;
-      });
-      applyFolders(result.folders);
+      await bridge.outbox.send(
+        outgoingMessage(compose, accountRef.current.id, recipients.label),
+      );
       closeCompose(compose.sessionId);
-      setComposeBusy(null);
-      if (!result.sentEmail) void syncEverything(true);
     } catch (error) {
-      const message = errorMessage(error, 'The message could not be sent.');
-      if (accountRef.current?.id !== accountId) {
-        pushToast(message, { tone: 'error' });
-        return;
-      }
-      setComposeError(message);
+      setComposeError(errorMessage(error, 'The message could not be sent.'));
+    } finally {
       setComposeBusy(null);
     }
   };
+
+  const undoSend = async (id: string) => {
+    if (!desktop) return;
+    try {
+      const message = await desktop.outbox.undo(id);
+      if (!message) {
+        pushToast('It is too late to undo. Daymail is sending the message.', { tone: 'info' });
+        return;
+      }
+      sendToastsRef.current.delete(id);
+      // A message that is being written goes to Drafts, like with any other new message.
+      if (accountRef.current?.id === message.accountId) {
+        openComposeRef.current(withoutComposeBaseline(message.compose));
+        await desktop.outbox.release(id);
+      } else {
+        setReturnedMessages((previous) => [
+          ...previous,
+          { accountId: message.accountId, compose: message.compose, error: null, outboxId: id },
+        ]);
+        pushToast('The message was not sent. It opens when you switch back to its account.', {
+          tone: 'info',
+        });
+      }
+    } catch (error) {
+      pushToast(errorMessage(error, 'Could not undo that action.'), { tone: 'error' });
+    }
+  };
+
+  const handleOutboxEvent = (event: OutboxEvent) => {
+    const previousToast = sendToastsRef.current.get(event.id);
+    if (previousToast !== undefined) dismissToast(previousToast);
+    sendToastsRef.current.delete(event.id);
+    if (event.status === 'waiting' || event.status === 'sending') {
+      // This message stays until the next step replaces it.
+      const toastId = pushToast(`Sending to ${event.label}…`, {
+        tone: 'info',
+        keep: true,
+        duration: 10 * 60 * 1000,
+        ...(event.status === 'waiting'
+          ? { actionLabel: 'Undo', onAction: () => void undoSend(event.id) }
+          : {}),
+      });
+      sendToastsRef.current.set(event.id, toastId);
+      return;
+    }
+    if (event.status === 'failed') {
+      pushToast(`The message to ${event.label} was not sent. ${event.error}`, { tone: 'error' });
+      setReturnedMessages((previous) => [
+        ...previous,
+        {
+          accountId: event.accountId,
+          compose: event.compose,
+          error: event.error,
+          outboxId: event.id,
+        },
+      ]);
+      return;
+    }
+    const { result, draftId } = event;
+    if (result.warning) pushToast(result.warning, { tone: 'error' });
+    pushToast(`Message sent to ${event.label}`, { tone: 'success' });
+    if (accountRef.current?.id !== event.accountId) return;
+    setEmails((previous) => {
+      const rest = previous.filter(
+        (email) => email.id !== draftId && email.id !== result.sentEmail?.id,
+      );
+      return result.sentEmail ? [result.sentEmail, ...rest] : rest;
+    });
+    applyFolders(result.folders);
+    if (!result.sentEmail) void syncEverything(true);
+  };
+  // These run later, so they need the message that is open at that time.
+  const openComposeRef = useRef(openCompose);
+  const outboxHandlerRef = useRef(handleOutboxEvent);
+  useEffect(() => {
+    openComposeRef.current = openCompose;
+    outboxHandlerRef.current = handleOutboxEvent;
+  });
+
+  useEffect(() => {
+    if (!desktop?.outbox) return undefined;
+    return desktop.outbox.onChanged((event) => outboxHandlerRef.current(event));
+  }, [desktop]);
+
+  // A message that came back opens as soon as no other message is open.
+  useEffect(() => {
+    if (!desktop || compose || !account) return;
+    const next = returnedMessages.find((item) => item.accountId === account.id);
+    if (!next) return;
+    setReturnedMessages((previous) => previous.filter((item) => item !== next));
+    setCompose(withoutComposeBaseline(next.compose));
+    setComposeError(next.error);
+    if (next.outboxId) void desktop.outbox.release(next.outboxId);
+  }, [desktop, compose, account, returnedMessages]);
+
+  // Messages that were waiting when Daymail closed without sending them.
+  useEffect(() => {
+    if (!desktop?.outbox || !activeAccountId || outboxRestoredRef.current) return;
+    outboxRestoredRef.current = true;
+    desktop.outbox
+      .restore()
+      .then((messages) => {
+        for (const message of messages) {
+          pushToast(
+            message.saved
+              ? `Your message to ${message.label} may not have been sent. It is in Drafts.`
+              : `Your message to ${message.label} may not have been sent. Daymail will save it in Drafts the next time it starts.`,
+            { tone: 'error', duration: 15000 },
+          );
+        }
+        if (messages.some((message) => message.saved)) void syncEverything(true);
+      })
+      .catch((error) => console.warn('Daymail could not check its outbox:', error));
+  }, [desktop, activeAccountId, pushToast, syncEverything]);
 
   const handleAddAttachments = async (files: FileList | File[]) => {
     if (!compose) return;
@@ -1478,8 +1660,10 @@ export default function App() {
     setEmails((previous) =>
       previous.map((email) => (before.has(email.id) ? { ...email, ...change } : email)),
     );
-    desktop.mail
-      .setFlags({ ids: [...before.keys()], accountId, ...change })
+    trackMailChange(
+      accountId,
+      desktop.mail.setFlags({ ids: [...before.keys()], accountId, ...change }),
+    )
       .then(() => {
         if (change.read !== undefined) refreshAccounts();
         if (accountRef.current?.id === accountId) onSaved?.(accountId);
@@ -1586,7 +1770,10 @@ export default function App() {
     setEmails((previous) => withOldFolders(previous, snapshots));
     void Promise.all(
       [...groupByFolder(snapshots).entries()].map(([folderId, folderIds]) =>
-        desktop.mail.move({ ids: folderIds, target: folderId, accountId }),
+        trackMailChange(
+          accountId,
+          desktop.mail.move({ ids: folderIds, target: folderId, accountId }),
+        ),
       ),
     )
       .then((results) => {
@@ -1623,8 +1810,7 @@ export default function App() {
       previous.map((email) => (movedIds.has(email.id) ? { ...email, folder: target } : email)),
     );
     clearSelectionOf(movedIds);
-    desktop.mail
-      .move({ ids: [...movedIds], target, accountId })
+    trackMailChange(accountId, desktop.mail.move({ ids: [...movedIds], target, accountId }))
       .then((result) => {
         refreshAccounts();
         if (accountRef.current?.id !== accountId) return;
@@ -1682,12 +1868,15 @@ export default function App() {
     );
     void Promise.all(
       [...groupByFolder(snapshots).entries()].map(([folderId, ids]) =>
-        desktop.mail.moveBetweenAccounts({
-          sourceAccountId: targetAccountId,
-          targetAccountId: sourceAccount.id,
-          ids,
-          target: folderId,
-        }),
+        trackMailChange(
+          sourceAccount.id,
+          desktop.mail.moveBetweenAccounts({
+            sourceAccountId: targetAccountId,
+            targetAccountId: sourceAccount.id,
+            ids,
+            target: folderId,
+          }),
+        ),
       ),
     )
       .then(() => {
@@ -1730,13 +1919,15 @@ export default function App() {
         ? `Message moved to ${label} in ${accountName}`
         : `${previous.length} messages moved to ${label} in ${accountName}`;
 
-    void desktop.mail
-      .moveBetweenAccounts({
+    void trackMailChange(
+      current.id,
+      desktop.mail.moveBetweenAccounts({
         sourceAccountId: current.id,
         targetAccountId,
         ids: [...changedIds],
         target,
-      })
+      }),
+    )
       .then((result) => {
         refreshAccounts();
         if (accountRef.current?.id !== current.id) return;
@@ -1798,7 +1989,10 @@ export default function App() {
     ].filter((request) => request.list.length > 0);
     void Promise.all(
       requests.map(({ list, permanent }) =>
-        desktop.mail.remove({ ids: list.map((email) => email.id), permanent, accountId }),
+        trackMailChange(
+          accountId,
+          desktop.mail.remove({ ids: list.map((email) => email.id), permanent, accountId }),
+        ),
       ),
     )
       .then((results) => {
@@ -1851,7 +2045,7 @@ export default function App() {
       folder === 'trash'
         ? desktop.mail.emptyTrash({ accountId: current.id })
         : desktop.mail.emptySpam({ accountId: current.id });
-    void request
+    void trackMailChange(current.id, request)
       .then((result) => {
         if (accountRef.current?.id !== current.id) return;
         clearFolderFromView();
@@ -1950,6 +2144,35 @@ export default function App() {
     }
   };
 
+  const undoDeleteEvent = async (deleteId: string) => {
+    if (!desktop) return;
+    try {
+      if (await desktop.calendar.undoDelete(deleteId)) {
+        deleteToastsRef.current.delete(deleteId);
+        setDeletedEvents((previous) => previous.filter((item) => item.id !== deleteId));
+      } else {
+        pushToast('It is too late to undo. Daymail is deleting the event.', { tone: 'info' });
+      }
+    } catch (error) {
+      pushToast(errorMessage(error, 'Could not undo that action.'), { tone: 'error' });
+    }
+  };
+
+  useEffect(() => {
+    if (!desktop?.calendar) return undefined;
+    return desktop.calendar.onDeleteChanged((change) => {
+      if (change.status === 'failed') {
+        pushToast(`The event was not deleted. ${change.error}`, { tone: 'error' });
+      } else if (accountRef.current?.id === change.accountId) {
+        applyCalendarChange(change.result);
+      }
+      const toastId = deleteToastsRef.current.get(change.id);
+      if (toastId !== undefined) dismissToast(toastId);
+      deleteToastsRef.current.delete(change.id);
+      setDeletedEvents((previous) => previous.filter((item) => item.id !== change.id));
+    });
+  }, [desktop, pushToast, dismissToast, applyCalendarChange]);
+
   const handleDeleteEvent = async (
     id: string,
     scope: EventEditScope = 'single',
@@ -1959,11 +2182,18 @@ export default function App() {
     }
     const accountId = accountRef.current.id;
     try {
-      const result = await desktop.calendar.deleteEvent({ id, scope, accountId });
-      if (accountRef.current?.id !== accountId) return null;
-      applyCalendarChange(result);
+      const { id: deleteId } = await desktop.calendar.deleteEvent({ id, scope, accountId });
+      // This message stays until the event is deleted on the server.
+      const toastId = pushToast(scope === 'series' ? 'Series deleted' : 'Event deleted', {
+        tone: 'success',
+        keep: true,
+        duration: 10 * 60 * 1000,
+        actionLabel: 'Undo',
+        onAction: () => void undoDeleteEvent(deleteId),
+      });
+      deleteToastsRef.current.set(deleteId, toastId);
+      setDeletedEvents((previous) => [...previous, { id: deleteId, eventId: id, scope }]);
       setEventModal(null);
-      pushToast(scope === 'series' ? 'Series deleted' : 'Event deleted', { tone: 'success' });
       return null;
     } catch (error) {
       return errorMessage(error, 'The event could not be deleted.');
@@ -2119,7 +2349,7 @@ export default function App() {
         event.key.toLowerCase() === 'c' &&
         !eventModal &&
         !accountModal &&
-        !settingsOpen &&
+        !settingsSection &&
         !sourceEmail
       ) {
         event.preventDefault();
@@ -2133,7 +2363,7 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
     // Handlers below intentionally use the latest compose/selection state.
-  }, [view, eventModal, compose, selectedDate, accountModal, settingsOpen, sourceEmail]);
+  }, [view, eventModal, compose, selectedDate, accountModal, settingsSection, sourceEmail]);
 
   if (!desktop) return <DesktopRequired />;
   if (!accountChecked) return <AppLoading />;
@@ -2200,6 +2430,7 @@ export default function App() {
           account={identity}
           onOpenAccount={handleOpenAccount}
           onOpenSettings={handleOpenSettings}
+          onOpenAbout={() => setSettingsSection('about')}
         />
 
         <main className="workspace">
@@ -2216,6 +2447,7 @@ export default function App() {
                 onOpenEmail={handleOpenEmail}
                 onStar={toggleStar}
                 starredEnabled={starredEmails}
+                contactCircles={contactCircles}
                 selectionMode={selectionMode}
                 onToggleSelectionMode={toggleSelectionMode}
                 checkedIds={checkedIds}
@@ -2247,6 +2479,7 @@ export default function App() {
                 onToggleRead={toggleRead}
                 onToggleStar={toggleStar}
                 starredEnabled={starredEmails}
+                contactCircles={contactCircles}
                 onMove={(id, target) => moveEmailsToFolder([id], target)}
                 onReply={(email) => void openReply(email, false)}
                 onReplyAll={(email) => void openReply(email, true)}
@@ -2356,8 +2589,9 @@ export default function App() {
         )
       )}
 
-      {settingsOpen && desktop && (
+      {settingsSection && desktop && (
         <SettingsModal
+          initialSection={settingsSection}
           onAccentChange={setAccentColor}
           onMailListPreviewLinesChange={setMailListPreviewLines}
           onDateFormatChange={setDateFormat}
@@ -2365,18 +2599,19 @@ export default function App() {
           onReplyInNewWindowChange={setReplyInNewWindow}
           onShowFolderCountsChange={setShowFolderCounts}
           onStarredEmailsChange={setStarredEmails}
+          onContactCirclesChange={setContactCircles}
           onMailDownloadRangeChange={() => {
             void syncEverything(true);
           }}
           onHiddenMailButtonsChange={setHiddenMailButtons}
           onHiddenComposeButtonsChange={setHiddenComposeButtons}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => setSettingsSection(null)}
           onAddAccount={() => {
-            setSettingsOpen(false);
+            setSettingsSection(null);
             openAddAccount();
           }}
           onEditAccount={(target) => {
-            setSettingsOpen(false);
+            setSettingsSection(null);
             openAccountEditor(target);
           }}
           onAccountRemoved={(accountId, result) =>

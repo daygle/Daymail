@@ -23,7 +23,11 @@ import type {
 import { ACCENT_CHOICES } from '../../data/accents';
 import { COMPOSE_BUTTON_CHOICES, MAIL_VIEW_BUTTON_CHOICES } from '../../data/buttons';
 import { DATE_FORMAT_CHOICES, TIME_FORMAT_CHOICES } from '../../data/datetime';
-import { MAIL_LIST_PREVIEW_CHOICES, MAX_ATTACHMENT_MB_CHOICES } from '../../data/options';
+import {
+  MAIL_LIST_PREVIEW_CHOICES,
+  MAX_ATTACHMENT_MB_CHOICES,
+  UNDO_SEND_CHOICES,
+} from '../../data/options';
 import { MAIL_CHECK_INTERVAL_CHOICES, MAIL_DOWNLOAD_RANGE_CHOICES } from '../../data/sync';
 import { cx, errorMessage, formatFullDate } from '../../lib/utils';
 import { SettingRow, SettingSection, SettingSelect, SettingToggle } from './SettingRows';
@@ -224,6 +228,13 @@ export function ReadingSection({ settings, onChange, disabled }: AppSectionProps
           disabled={disabled}
         />
         <SettingToggle
+          label="Show Contact Circles"
+          note="Show a coloured circle with the initials of the sender in the list and in open emails."
+          checked={settings.contactCircles}
+          onChange={(contactCircles) => onChange({ contactCircles })}
+          disabled={disabled}
+        />
+        <SettingToggle
           label="Enable Starred Emails"
           note="Show star buttons and the Starred folder. Stars you already saved stay on the server."
           checked={settings.starredEmails}
@@ -311,6 +322,14 @@ export function WritingSection(props: AppSectionProps) {
           note="Write replies in a separate window, not in the panel at the bottom."
           checked={settings.replyInNewWindow}
           onChange={(replyInNewWindow) => onChange({ replyInNewWindow })}
+          disabled={disabled}
+        />
+        <SettingSelect
+          label="Undo Send"
+          note="How long you can take a message back after you select Send."
+          value={settings.undoSendSeconds}
+          choices={UNDO_SEND_CHOICES}
+          onChange={(undoSendSeconds) => onChange({ undoSendSeconds })}
           disabled={disabled}
         />
         <SettingSelect
