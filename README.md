@@ -310,6 +310,14 @@ store/               Logo for the Store listing
 test/                Regression and reliability suites, local test servers, and test fixtures
 ```
 
+## Security
+
+Report a security problem in private, not in a public issue. [SECURITY.md](SECURITY.md) explains how.
+
+## Support Daymail
+
+Donations through [GitHub Sponsors](https://github.com/sponsors/daygle) are optional and unlock nothing.
+
 ## Tech stack
 
 - Electron 45
