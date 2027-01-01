@@ -87,6 +87,7 @@ contextBridge.exposeInMainWorld('daymail', {
   settings: {
     get: () => invoke('settings:get'),
     save: (input) => invoke('settings:save', input),
+    spellCheckLanguages: () => invoke('settings:spell-check-languages'),
     desktopShortcutStatus: () => invoke('settings:desktop-shortcut-status'),
     createDesktopShortcut: () => invoke('settings:create-desktop-shortcut'),
     openStartupApps: () => invoke('settings:open-startup-apps'),

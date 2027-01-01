@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  SpellCheck,
   Trash2,
   Users,
   X,
@@ -40,6 +41,7 @@ import type {
   MailViewButtonId,
   OutOfOfficeSettings,
   SignatureFormat,
+  SpellCheckLanguages,
   TimeFormat,
   SyncFolderChoice,
 } from '../types';
@@ -102,6 +104,8 @@ const MAIL_ROLE_FIELDS: { role: MailRole; label: string }[] = [
   { role: 'spam', label: 'Spam' },
   { role: 'trash', label: 'Trash' },
 ];
+
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
 
 type SettingsTab = 'accounts' | 'mail' | 'appearance' | 'sync' | 'system';
 
@@ -302,6 +306,10 @@ export function SettingsModal({
   const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [tab, setTab] = useState<SettingsTab>('accounts');
+  const [spellCheckLanguages, setSpellCheckLanguages] = useState<SpellCheckLanguages>({
+    available: [],
+    system: '',
+  });
   const [busy, setBusy] = useState(false);
   const [defaultBusy, setDefaultBusy] = useState(false);
   const [defaultNote, setDefaultNote] = useState<string | null>(null);
@@ -434,6 +442,20 @@ export function SettingsModal({
     if (!desktop) return;
     let active = true;
     desktop.settings
+      .spellCheckLanguages()
+      .then((value) => {
+        if (active) setSpellCheckLanguages(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let active = true;
+    desktop.settings
       .get()
       .then((value) => {
         if (!active) return;
@@ -528,6 +550,12 @@ export function SettingsModal({
     if (busy || !isTimeFormat(value)) return;
     setError(null);
     setSettings((previous) => (previous ? { ...previous, timeFormat: value } : previous));
+  };
+
+  const selectSpellCheckLanguage = (value: string) => {
+    if (busy) return;
+    setError(null);
+    setSettings((previous) => (previous ? { ...previous, spellCheckLanguage: value } : previous));
   };
 
   const selectMailDownloadRange = (value: string) => {
@@ -2155,6 +2183,65 @@ export function SettingsModal({
                       </small>
                     </span>
                   </label>
+                </div>
+              </section>
+
+              <section className="account-section" aria-label="Spell check">
+                <div className="account-section-title">
+                  <SpellCheck size={14} />
+                  Spell Check
+                </div>
+                <div className="settings-options">
+                  <label className="settings-option">
+                    <input
+                      type="checkbox"
+                      checked={settings.spellCheck}
+                      onChange={() => toggle('spellCheck')}
+                      disabled={busy}
+                    />
+                    <span>
+                      <strong>Check Spelling While I Type</strong>
+                      <small>
+                        Right-click an underlined word for suggestions. Your text is checked on this
+                        PC. The dictionary is downloaded from Google once for each language.
+                      </small>
+                    </span>
+                  </label>
+                  {spellCheckLanguages.available.length > 0 && (
+                    <div className="settings-option settings-interval-option">
+                      <span>
+                        <strong>Spell Check Language</strong>
+                        <small>The language you write your messages in.</small>
+                      </span>
+                      <select
+                        className="settings-select"
+                        aria-label="Spell Check Language"
+                        value={
+                          spellCheckLanguages.available.includes(settings.spellCheckLanguage)
+                            ? settings.spellCheckLanguage
+                            : 'system'
+                        }
+                        onChange={(event) => selectSpellCheckLanguage(event.target.value)}
+                        disabled={busy || !settings.spellCheck}
+                      >
+                        <option value="system">
+                          {`${desktop?.platform === 'win32' ? 'Windows' : 'System'} Language (${
+                            spellCheckLanguages.system
+                              ? languageNames.of(spellCheckLanguages.system)
+                              : 'no dictionary'
+                          })`}
+                        </option>
+                        {spellCheckLanguages.available
+                          .map((code) => ({ code, name: languageNames.of(code) || code }))
+                          .sort((a, b) => a.name.localeCompare(b.name))
+                          .map(({ code, name }) => (
+                            <option key={code} value={code}>
+                              {name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                 </div>
               </section>
                 </>

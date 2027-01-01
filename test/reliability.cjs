@@ -13,7 +13,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, Menu, session } = require('electron');
 const { simpleParser } = require('mailparser');
 
 const {
@@ -465,6 +465,89 @@ const checks = {
       ]);`);
       assert.deepEqual(hours, { startHour: 5, endHour: 24 }, 'early and late events must be shown');
     } finally {
+      win.destroy();
+    }
+  },
+
+  'spell check follows the settings and offers corrections': async () => {
+    const { attachTextMenu, spellCheckLanguages, textMenuItems } = require(
+      path.join(ELECTRON_DIR, 'spell-check.cjs')
+    );
+    const checker = session.defaultSession;
+
+    const systemFor = (...languages) =>
+      spellCheckLanguages({
+        app: { getPreferredSystemLanguages: () => languages, getLocale: () => 'en-US' },
+        session: { availableSpellCheckerLanguages: ['de', 'en-AU', 'en-US', 'pt-BR'] },
+      }).system;
+    assert.equal(systemFor('en-AU'), 'en-AU');
+    assert.equal(systemFor('de-AT'), 'de', 'a region without a dictionary must use its language');
+    assert.equal(systemFor('ja-JP', 'pt-PT'), 'pt-BR', 'the next system language must be tried');
+
+    await call('settings:save', { spellCheck: false });
+    assert.equal(checker.isSpellCheckerEnabled(), false);
+    assert.deepEqual(
+      checker.getSpellCheckerLanguages(),
+      [],
+      'a listed language is downloaded even while spell check is off',
+    );
+
+    const editFlags = { canCut: false, canCopy: true, canPaste: true };
+    const field = { isEditable: true, editFlags, misspelledWord: '', dictionarySuggestions: [] };
+    const labels = (params) => textMenuItems(params, {}).map((item) => item.label || item.role);
+    assert.ok(!labels(field).includes('Add to Dictionary'));
+    assert.equal(labels({ ...field, misspelledWord: 'zzqx' })[0], 'No Suggestions');
+    assert.deepEqual(labels({ isEditable: false, editFlags, selectionText: 'text' }), ['copy']);
+    assert.deepEqual(labels({ isEditable: false, editFlags, selectionText: '' }), []);
+
+    // The real checker needs its dictionary from the internet.
+    const ready = new Promise((resolve) => {
+      checker.once('spellcheck-dictionary-initialized', () => resolve(true));
+      checker.once('spellcheck-dictionary-download-failure', () => resolve(false));
+      setTimeout(() => resolve(false), 15000).unref();
+    });
+    await call('settings:save', { spellCheck: true, spellCheckLanguage: 'en-AU' });
+    assert.equal(checker.isSpellCheckerEnabled(), true);
+    assert.deepEqual(checker.getSpellCheckerLanguages(), ['en-AU']);
+    if (!(await ready)) {
+      console.log('NOTE the dictionary did not load, so no real word was checked');
+      return;
+    }
+
+    const win = new BrowserWindow({ webPreferences: { sandbox: true, spellcheck: true } });
+    const originalBuild = Menu.buildFromTemplate;
+    let menu = null;
+    Menu.buildFromTemplate = (items) => ({ popup: () => { menu = items; } });
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const click = (button) => {
+      for (const type of ['mouseDown', 'mouseUp']) {
+        win.webContents.sendInputEvent({ type, button, x: 25, y: 20, clickCount: 1 });
+      }
+    };
+    try {
+      attachTextMenu(win);
+      await win.loadURL(
+        'data:text/html,<body style="margin:0;font:30px sans-serif"><div id="box" contenteditable>',
+      );
+      win.focus();
+      win.webContents.focus();
+      click('left');
+      await pause(300);
+      for (const keyCode of 'wrold colour ') win.webContents.sendInputEvent({ type: 'char', keyCode });
+      for (let attempt = 0; attempt < 20 && !(menu && menu[0].label); attempt += 1) {
+        await pause(250);
+        click('right');
+        await pause(250);
+      }
+      const fix = menu && menu.find((item) => item.label === 'world');
+      assert.ok(fix, `the menu must offer the right word: ${JSON.stringify(menu)}`);
+      fix.click();
+      await pause(300);
+      const text = await win.webContents.executeJavaScript('box.textContent');
+      assert.equal(text.replace(/\u00a0/g, ' ').trim(), 'world colour');
+      console.log('NOTE a real word was corrected');
+    } finally {
+      Menu.buildFromTemplate = originalBuild;
       win.destroy();
     }
   },

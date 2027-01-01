@@ -28,6 +28,7 @@ import type {
   MailtoLink,
   OAuthAppsInfo,
   OAuthProvider,
+  SpellCheckLanguages,
   OutOfOfficeSettings,
   OAuthSaveAppInput,
   SentResult,
@@ -153,6 +154,7 @@ declare global {
       settings: {
         get: () => Promise<AppSettings>;
         save: (input: Partial<AppSettings>) => Promise<AppSettings>;
+        spellCheckLanguages: () => Promise<SpellCheckLanguages>;
         desktopShortcutStatus: () => Promise<DesktopShortcutStatus>;
         createDesktopShortcut: () => Promise<DesktopShortcutStatus>;
         openStartupApps: () => Promise<boolean>;

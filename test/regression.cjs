@@ -1774,6 +1774,8 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
       replyInNewWindow: false,
       showFolderCounts: false,
       starredEmails: false,
+      spellCheck: true,
+      spellCheckLanguage: 'system',
       hiddenMailButtons: [],
       hiddenComposeButtons: [],
     },
@@ -1795,6 +1797,8 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    spellCheck: false,
+    spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
     hiddenComposeButtons: ['link', 'saveDraft'],
     ignored: 'value',
@@ -1815,6 +1819,8 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    spellCheck: false,
+    spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
     hiddenComposeButtons: ['link', 'saveDraft'],
   });
@@ -1845,6 +1851,8 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: 'yes',
     showFolderCounts: 'yes',
     starredEmails: 'yes',
+    spellCheck: 'yes',
+    spellCheckLanguage: '../en',
     hiddenMailButtons: ['delete', 'made-up', 'delete', 7],
     hiddenComposeButtons: 'all',
   });
@@ -1870,6 +1878,12 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     invalidSettings.starredEmails,
     false,
     'a non-boolean starred emails value must fall back to off',
+  );
+  assert.equal(invalidSettings.spellCheck, true, 'a non-boolean spell check value must fall back');
+  assert.equal(
+    invalidSettings.spellCheckLanguage,
+    'system',
+    'a value that is not a language code must fall back to the system language',
   );
   assert.equal(
     invalidSettings.startWithWindows,
