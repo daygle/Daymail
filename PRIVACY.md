@@ -11,7 +11,7 @@ Daymail connects to the services you choose, and to one server for spell check d
 - **Your mail, calendar, and address book servers**, to sync, send, and change your mail, events, and contacts.
 - **Google or Microsoft**, if you sign in with one of them. You sign in on their own page in your web browser. Daymail gets a sign-in token and not your password.
 - **Servers of remote images**, only when you choose to show the images in a message. The server can then see your IP address and that you opened the message. Daymail blocks these images until you allow them.
-- **Google's download server**, to get the spell check dictionary when Daymail first starts and when you choose another language. The server can see your IP address and the language. Your text is checked on your PC and is not sent. When you turn off **Settings → Mail & Writing → Check Spelling While I Type**, Daymail downloads no more dictionaries.
+- **Google's download server**, to get the spell check dictionary when Daymail first starts and when you choose another language. The server can see your IP address and the language. Your text is checked on your PC and is not sent. When you turn off **Settings → Writing → Check Spelling While I Type**, Daymail downloads no more dictionaries.
 
 Links in messages open in your web browser.
 
@@ -28,7 +28,7 @@ These files are in the app data folder of your Windows user account.
 
 ## How to delete your data
 
-- **Settings → Email Accounts → Remove** deletes an account and its saved mail, events, and contacts from your PC. Your data stays on the server of your provider.
+- **Remove**, in **Settings → Accounts** when you open an account, deletes the account and its saved mail, events, and contacts from your PC. Your data stays on the server of your provider.
 - When you uninstall the Microsoft Store version, Windows deletes all its data.
 - When you uninstall the version from the installer, delete the `%APPDATA%\Daymail` folder as well.
 

@@ -48,9 +48,9 @@ The reviewer needs a mail account to test the app. Create an account for this on
 | | Microsoft Store | `Daymail-Setup` installer |
 |---|---|---|
 | Updates | The Store installs them | Install the new version yourself |
-| Start with Windows | In the Windows startup apps list. **Settings → Background** has a button that opens it | A checkbox in **Settings → Background** |
+| Start with Windows | In the Windows startup apps list. **Settings → General** has a button that opens it | A checkbox in **Settings → General** |
 | `mailto:` links | Registered by the package | Registered by the installer and the app |
-| Desktop shortcut | Not available | **Settings → System** |
+| Desktop shortcut | Not available | **Settings → General** |
 | App data | Removed when you uninstall the app | Stays in `%APPDATA%\Daymail` |
 
 The two versions do not share their data. Connect your accounts again when you change from one to the other.
