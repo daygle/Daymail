@@ -31,8 +31,9 @@ function Press($text) {
 }
 Try-It 'direct' $Uri
 Press 'MAILTO,*'; Shot 'pick'; Write-Host "dialog: $((Names) -join ' ; ')"
-Press 'Daymail*'; Shot 'picked'
-Press 'Set default*'; Shot 'set'; Write-Host "after: $(((Find 'MAILTO*') | ForEach-Object { $_.Current.Name }) -join ' ; ')"
+Add-Type -Namespace Win32 -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+function Click($x,$y) { [Win32.Mouse]::SetCursorPos($x,$y) | Out-Null; Start-Sleep -Milliseconds 300; [Win32.Mouse]::mouse_event(2,0,0,0,0); [Win32.Mouse]::mouse_event(4,0,0,0,0); Start-Sleep 2 }
+Click 500 308; Shot 'picked'; Click 615 558; Shot 'set'
 Add-Type -Namespace Win32 -Name Shell2 -MemberDefinition '[DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int AssocQueryString(int flags, int value, string assoc, string extra, System.Text.StringBuilder text, ref int size);'
 $size=260; $name=New-Object System.Text.StringBuilder $size
 $r=[Win32.Shell2]::AssocQueryString(0x1000,4,'mailto',[NullString]::Value,$name,[ref]$size); Write-Host "Windows opens mailto with: '$name' ($r)"

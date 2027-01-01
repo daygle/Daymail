@@ -38,19 +38,18 @@ const desktop = typeof window !== 'undefined' ? window.daymail : undefined;
 const isWindows = desktop?.platform === 'win32';
 
 function DefaultMailApp({ disabled }: { disabled: boolean }) {
-  const [currentApp, setCurrentApp] = useState('');
+  const [isDefault, setIsDefault] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const isDefault = currentApp === 'Daymail';
 
   // Check again when the user comes back from Windows Settings.
   useEffect(() => {
     let active = true;
     const refresh = () => {
       desktop?.mailto
-        .defaultApp()
-        .then((name) => {
-          if (active) setCurrentApp(name);
+        .isDefault()
+        .then((value) => {
+          if (active) setIsDefault(value);
         })
         .catch(() => undefined);
     };
@@ -69,7 +68,7 @@ function DefaultMailApp({ disabled }: { disabled: boolean }) {
       const result = await desktop.mailto.setDefault();
       setNote(
         result.settingsOpened
-          ? 'In Windows Settings, choose Daymail for MAILTO or Email.'
+          ? 'In Windows Settings, select MAILTO, choose Daymail, then select Set default.'
           : 'Open Windows Settings > Apps > Default apps and choose Daymail for Email.',
       );
     } catch (error) {
@@ -85,7 +84,7 @@ function DefaultMailApp({ disabled }: { disabled: boolean }) {
       note={
         isDefault
           ? 'Daymail is your default mail app. Email links open in Daymail.'
-          : note || `Email links open in ${currentApp || 'another app'} now.`
+          : note || 'Open email links from web pages and other apps in Daymail.'
       }
     >
       <button

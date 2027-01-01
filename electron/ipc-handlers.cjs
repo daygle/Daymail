@@ -370,9 +370,11 @@ function registerIpcHandlers(options = {}) {
     return true;
   });
 
-  // The name of the app that opens email links now. Only the user can change it.
-  handle('mailto:default-app', () =>
-    process.platform === 'win32' ? app.getApplicationNameForProtocol('mailto:') : '',
+  // isDefaultProtocolClient() does not see what the user chose in Windows Settings.
+  handle(
+    'mailto:is-default',
+    () =>
+      process.platform === 'win32' && app.getApplicationNameForProtocol('mailto:') === 'Daymail',
   );
 
   handle('mailto:set-default', async () => {

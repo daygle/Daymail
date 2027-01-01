@@ -6628,7 +6628,7 @@ async function testMailtoSupport(call) {
 
   if (process.platform !== 'win32') {
     assert.deepEqual(await call('mailto:set-default'), { settingsOpened: false });
-    assert.equal(await call('mailto:default-app'), '');
+    assert.equal(await call('mailto:is-default'), false);
   }
   console.log('MAILTO_SUPPORT ok');
 }
