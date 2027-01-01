@@ -1,5 +1,6 @@
 'use strict';
 
+const path = require('node:path');
 const { app, ipcMain, session, shell } = require('electron');
 const store = require('./account-store.cjs');
 const {
@@ -15,6 +16,7 @@ const {
 } = require('./account-config.cjs');
 const { describeError } = require('./errors.cjs');
 const mail = require('./mail-service.cjs');
+const { createOutbox } = require('./outbox.cjs');
 const calendar = require('./caldav-service.cjs');
 const contacts = require('./carddav-service.cjs');
 const oauth = require('./oauth-service.cjs');
@@ -178,6 +180,25 @@ function registerIpcHandlers(options = {}) {
     options && typeof options.onStateChanged === 'function' ? options.onStateChanged : null;
   authorizeSender =
     options && typeof options.authorizeSender === 'function' ? options.authorizeSender : null;
+  const outbox = createOutbox({
+    directory: () => path.join(app.getPath('userData'), 'outbox'),
+    sendMail: (payload) =>
+      mail.sendMail(payload).catch((error) => {
+        console.warn('Daymail could not send a message:', error && error.message);
+        throw new Error(describeError(error, 'mail', []));
+      }),
+    saveDraft: mail.saveDraft,
+    hasAccount: (accountId) => Boolean(store.getPublicAccount(accountId)),
+    delaySeconds: () => settingsStore.getSettings().undoSendSeconds,
+    notify: (change) => {
+      if (options && typeof options.onOutboxChanged === 'function') options.onOutboxChanged(change);
+    },
+  });
+  handle('outbox:send', (message) => outbox.add(message || {}));
+  handle('outbox:undo', (payload) => outbox.undo(payload && payload.id));
+  handle('outbox:release', (payload) => outbox.release(payload && payload.id));
+  handle('outbox:restore', () => outbox.restore());
+
   handle('account:get', () => store.getPublicAccount());
   handle('account:list', async () =>
     Promise.all(
@@ -422,7 +443,6 @@ function registerIpcHandlers(options = {}) {
   handle('mail:empty-spam', (payload) => mail.emptySpamFor(payload && payload.accountId));
   handle('mail:get-source', (payload) => mail.getSource(payload || {}));
   handle('mail:download-attachment', (payload) => mail.downloadAttachment(payload || {}));
-  handle('mail:send', (payload) => mail.sendMail(payload || {}));
   handle('mail:save-draft', (payload) => mail.saveDraft(payload || {}));
 
   handle('calendar:cached', (payload) =>
@@ -439,6 +459,7 @@ function registerIpcHandlers(options = {}) {
   );
   handle('contacts:sync', (payload) => contacts.syncContacts(payload && payload.accountId));
   handle('sync:instant-status', () => backgroundSync.getInstantMailStatus());
+  return outbox;
 }
 
 module.exports = { registerIpcHandlers };

@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ComposeButtonId, ComposeState, Contact } from './types';
 import { DEFAULT_ACCENT, applyAccentColor, isAccentColor } from './data/accents';
 import { ComposePanel } from './components/ComposePanel';
-import { checkRecipients, composePayload, isComposeDirty, readAttachments } from './lib/compose';
+import {
+  checkRecipients,
+  composePayload,
+  isComposeDirty,
+  outgoingMessage,
+  readAttachments,
+} from './lib/compose';
 import { errorMessage } from './lib/utils';
 
 export function ComposeWindow() {
@@ -82,7 +88,6 @@ export function ComposeWindow() {
     accountId: string;
     message: string;
     tone: 'success' | 'info' | 'error';
-    warning?: string | null;
   }) => {
     if (!desktop?.compose) return;
     try {
@@ -139,13 +144,8 @@ export function ComposeWindow() {
     setBusy('send');
     setError(null);
     try {
-      const result = await desktop.mail.send({ ...composePayload(compose), accountId });
-      await notifyMain({
-        accountId,
-        message: `Message sent to ${recipients.label}`,
-        tone: 'success',
-        warning: result.warning || null,
-      });
+      // The main window then offers Undo and shows when the message is sent.
+      await desktop.outbox.send(outgoingMessage(compose, accountId, recipients.label));
       closeWindow();
     } catch (sendError) {
       actionRef.current = false;

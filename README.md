@@ -108,6 +108,7 @@ OAuth limits:
 - All / Unread / Starred filters with live counts.
 - Compose, reply, reply all, and forward in a floating panel that can be minimized or expanded. When **Settings → Writing → Reply in a New Window** is on, Reply and Reply All open in a separate window instead.
 - **Address book:** For password accounts, enter the optional CardDAV address in Account Settings. For Google and Microsoft sign-in accounts, Daymail connects the provider address book after sign-in. Daymail syncs those contacts and saves them on this PC. In To, Cc, or Bcc, type a name or email address to see matching contacts. Press Enter or click a contact to add it. Select the address book button next to To to pick from the list.
+- **Undo send:** After you select **Send**, Daymail waits 10 seconds and shows **Undo**. Select it to stop the message and open it again with its text and files. Open **Settings → Writing → Undo Send** to choose 5, 10, 20, or 30 seconds, or to turn it off. If you quit Daymail during the wait, it sends the message first. If sending fails, the message opens again. If Daymail stops before the message is sent, it puts the message in Drafts the next time it starts and tells you.
 - Send over SMTP with To, Cc, and Bcc. Bcc addresses are not written into the message headers.
 - Rich text editor with bold, italic, underline, lists, and links.
 - **Spell check:** Daymail underlines misspelled words while you type. Right-click one to choose a suggestion or **Add to Dictionary**. Open **Settings → Writing** to turn it off or to choose the language. The default is your Windows language. Text is checked on your PC. The dictionary is downloaded from Google once for each language.
@@ -156,6 +157,7 @@ The calendar works only with a CalDAV server. Google sign-in accounts connect to
 - App settings (accent colour, email list preview lines, download history range, folder email counts, reply in a new window, hidden email view and compose buttons, mail check interval, Instant Mail, close to notification area, start with Windows, empty Trash on exit, and empty Spam on exit) are saved in `settings.json` in the same folder.
 - The password and OAuth tokens are encrypted with the operating system's secure storage (Windows DPAPI) when available. On systems without a secure key store, Daymail uses a private base64-encoded fallback file.
 - When you disconnect a Google account, Daymail asks Google to revoke the sign-in token before it deletes the local account and cache. After an OAuth disconnect, a short message says whether the provider revoked the sign-in token or whether it was only removed from this PC. Microsoft has no token revocation endpoint, so a Microsoft sign-in is only deleted from this PC; the message says so. Remove Daymail's access in your Microsoft account settings if needed.
+- A message that waits to be sent is saved in the `outbox` folder in the same folder, and removed when it is sent or taken back.
 - OAuth app details you enter in Account Settings are saved in `oauth-apps.json` in the same folder (client secret encrypted). When the client ID comes from environment variables, nothing is written to that file.
 - Synced mail, calendar, address book data, and shown calendar reminders are saved for each account in its own folder under `account-cache` (named with the account id), so each account shows its last sync quickly when you switch to it and does not repeat reminders after a restart. Disconnecting removes that account's entry and its cache folder.
 - The password is sent only to the servers you enter. Daymail has no own backend service.
@@ -287,6 +289,7 @@ electron/            Electron main process, preload bridge, and server services
   spell-check.cjs    Spell check language, and the right-click menu for text
   imap-idle.cjs      Live IMAP IDLE Inbox watcher with reconnect
   mail-service.cjs   IMAP sync, SMTP send, auto-reply send, drafts, flags, moves, attachments
+  outbox.cjs         Messages that wait for Undo Send
   out-of-office.cjs  Out-of-office auto-reply checks and sent-sender state
   caldav-service.cjs CalDAV sync, ICS parsing, event and calendar writes
   carddav-service.cjs CardDAV, Google, and Microsoft address book sync

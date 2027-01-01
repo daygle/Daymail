@@ -14,8 +14,10 @@ contextBridge.exposeInMainWorld('daymail', {
   isDesktop: true,
   platform: process.platform,
   mail: {
-    send: (payload) => invoke('mail:send', payload),
     saveDraft: (payload) => invoke('mail:save-draft', payload),
+  },
+  outbox: {
+    send: (input) => invoke('outbox:send', input),
   },
   settings: {
     get: () => invoke('settings:get'),

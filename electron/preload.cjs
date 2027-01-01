@@ -83,7 +83,6 @@ contextBridge.exposeInMainWorld('daymail', {
     emptySpam: (payload) => invoke('mail:empty-spam', payload),
     getSource: (payload) => invoke('mail:get-source', payload),
     downloadAttachment: (payload) => invoke('mail:download-attachment', payload),
-    send: (payload) => invoke('mail:send', payload),
     saveDraft: (payload) => invoke('mail:save-draft', payload),
   },
   settings: {
@@ -93,6 +92,17 @@ contextBridge.exposeInMainWorld('daymail', {
     desktopShortcutStatus: () => invoke('settings:desktop-shortcut-status'),
     createDesktopShortcut: () => invoke('settings:create-desktop-shortcut'),
     openStartupApps: () => invoke('settings:open-startup-apps'),
+  },
+  outbox: {
+    send: (input) => invoke('outbox:send', input),
+    undo: (id) => invoke('outbox:undo', { id }),
+    release: (id) => invoke('outbox:release', { id }),
+    restore: () => invoke('outbox:restore'),
+    onChanged: (callback) => {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on('outbox:changed', listener);
+      return () => ipcRenderer.removeListener('outbox:changed', listener);
+    },
   },
   compose: {
     getState: () => invoke('compose:get-state'),

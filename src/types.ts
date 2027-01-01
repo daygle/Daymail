@@ -95,12 +95,47 @@ export type ToastTone = 'success' | 'info' | 'error';
 export interface ComposeCompletedEvent {
   message: string;
   tone: ToastTone;
-  warning?: string | null;
 }
 
 export interface ComposeWindowState {
   compose: ComposeState;
   accountId: string;
+}
+
+/** A message that Daymail gives back to the editor. */
+export interface ReturnedMessage {
+  id: string;
+  accountId: string;
+  label: string;
+  compose: ComposeState;
+}
+
+export interface OutgoingMessage {
+  accountId: string;
+  label: string;
+  /** The files are only in `compose`, because they can be large. */
+  message: Omit<ComposePayload, 'accountId' | 'attachments'>;
+  compose: ComposeState;
+}
+
+export type OutboxEvent =
+  | { status: 'waiting'; id: string; accountId: string; label: string; seconds: number }
+  | { status: 'sending'; id: string; accountId: string; label: string }
+  | {
+      status: 'sent';
+      id: string;
+      accountId: string;
+      label: string;
+      draftId?: string;
+      result: SentResult;
+    }
+  | ({ status: 'failed'; error: string } & ReturnedMessage);
+
+export interface RestoredMessage {
+  label: string;
+  accountId: string;
+  /** False when the draft could not be saved. Daymail then tries again later. */
+  saved: boolean;
 }
 
 export interface Toast {
@@ -109,6 +144,10 @@ export interface Toast {
   tone?: ToastTone;
   actionLabel?: string;
   onAction?: () => void;
+  /** How long the message shows, in milliseconds. */
+  duration?: number;
+  /** Newer messages do not push this one out. */
+  keep?: boolean;
 }
 
 export type EventModalState =
@@ -289,6 +328,8 @@ export type MailCheckInterval = 0 | 15 | 30 | 60 | 300 | 900 | 1800 | 3600;
 export type MailDownloadRange = '1m' | '2m' | '3m' | '6m' | 'all';
 /** Size limit for all attachments of one message together, in MB. */
 export type MaxAttachmentMb = 5 | 10 | 20 | 25 | 50 | 100;
+
+export type UndoSendSeconds = 0 | 5 | 10 | 20 | 30;
 export type MailListPreviewLines = 0 | 1 | 2 | 3;
 export type MailViewButtonId =
   | 'reply'
@@ -324,6 +365,7 @@ export interface AppSettings {
   mailListPreviewLines: MailListPreviewLines;
   mailDownloadRange: MailDownloadRange;
   maxAttachmentMb: MaxAttachmentMb;
+  undoSendSeconds: UndoSendSeconds;
   dateFormat: DateFormat;
   timeFormat: TimeFormat;
   replyInNewWindow: boolean;
