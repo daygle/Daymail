@@ -41,6 +41,8 @@ declare global {
     daymail?: {
       isDesktop: boolean;
       platform: string;
+      /** True in the Microsoft Store package. */
+      isStoreApp: boolean;
       window: {
         minimize: () => void;
         toggleMaximize: () => void;
@@ -153,6 +155,7 @@ declare global {
         save: (input: Partial<AppSettings>) => Promise<AppSettings>;
         desktopShortcutStatus: () => Promise<DesktopShortcutStatus>;
         createDesktopShortcut: () => Promise<DesktopShortcutStatus>;
+        openStartupApps: () => Promise<boolean>;
       };
       compose: {
         getState: () => Promise<ComposeWindowState>;

@@ -2435,21 +2435,45 @@ export function SettingsModal({
                       </small>
                     </span>
                   </label>
-                  <label className="settings-option">
-                    <input
-                      type="checkbox"
-                      checked={settings.startWithWindows}
-                      onChange={() => toggle('startWithWindows')}
-                      disabled={busy}
-                    />
-                    <span>
-                      <strong>Start Daymail When I Sign In to Windows</strong>
-                      <small>
-                        Daymail opens automatically when you sign in to Windows. Turn this off to
-                        remove Daymail from Windows startup apps.
-                      </small>
-                    </span>
-                  </label>
+                  {desktop?.isStoreApp ? (
+                    <div className="settings-option settings-default-mail">
+                      <span>
+                        <strong>Start Daymail When I Sign In to Windows</strong>
+                        <small>
+                          Windows controls this setting for apps from the Microsoft Store. Turn
+                          Daymail on or off in the Windows startup apps list.
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn subtle small-btn"
+                        onClick={() => {
+                          desktop.settings.openStartupApps().catch(() => {
+                            setError('Daymail could not open Windows Settings.');
+                          });
+                        }}
+                        disabled={busy}
+                      >
+                        Open Startup Apps
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="settings-option">
+                      <input
+                        type="checkbox"
+                        checked={settings.startWithWindows}
+                        onChange={() => toggle('startWithWindows')}
+                        disabled={busy}
+                      />
+                      <span>
+                        <strong>Start Daymail When I Sign In to Windows</strong>
+                        <small>
+                          Daymail opens automatically when you sign in to Windows. Turn this off to
+                          remove Daymail from Windows startup apps.
+                        </small>
+                      </span>
+                    </label>
+                  )}
                 </div>
               </section>
                 </>
@@ -2457,7 +2481,7 @@ export function SettingsModal({
 
               {tab === 'system' && (
                 <>
-              {desktop?.platform === 'win32' && (
+              {desktop?.platform === 'win32' && !desktop.isStoreApp && (
                 <section className="account-section" aria-label="Desktop Shortcut">
                   <div className="account-section-title">Desktop Shortcut</div>
                   <div className="settings-options">

@@ -521,7 +521,8 @@ if (!gotLock) {
     .whenReady()
     .then(() => {
       if (process.platform === 'win32') {
-        app.setAppUserModelId(APP_ID);
+        // The Store package has its own id. Another id would stop its notifications.
+        if (!startup.isStoreApp()) app.setAppUserModelId(APP_ID);
         try {
           startup.applyStartWithWindows(app, settingsStore.getSettings().startWithWindows);
         } catch (error) {
@@ -529,7 +530,7 @@ if (!gotLock) {
         }
         // An unpacked copy has no installer, so the app registers at start. A
         // development run would register the plain electron.exe instead.
-        if (app.isPackaged) {
+        if (app.isPackaged && !startup.isStoreApp()) {
           void registerWindowsMailClient({ onlyIfChanged: true }).catch((error) => {
             console.warn('Daymail could not register as a Windows mail app:', error.message);
           });

@@ -1,0 +1,28 @@
+# Dependabot opens pull requests for new versions of the workflow actions and the
+# npm packages. Nothing here merges itself. It updates the commit SHA and the
+# version comment of a pinned action together.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      # Major versions stay in their own pull requests, because they can break the app.
+      npm-minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5

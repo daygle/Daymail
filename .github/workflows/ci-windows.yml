@@ -1,0 +1,72 @@
+name: Windows CI
+
+# Checks every push and pull request:
+# - build-and-test builds the app and runs all test suites.
+# - package-smoke builds the real Microsoft Store package with a placeholder
+#   identity, installs it on the runner, and starts it. A broken package then
+#   shows up here and not when a version tag is pushed.
+#
+# Nothing is published. The package for the Store comes from release-windows.yml.
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and run all tests
+        run: npm test
+
+  package-smoke:
+    name: Store package smoke check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Not a real identity. The release workflow uses the one from Partner Center.
+      STORE_APP_NAME: daygle.DaymailTest
+      STORE_PUBLISHER: CN=00000000-0000-0000-0000-000000000000
+      STORE_PUBLISHER_DISPLAY_NAME: daygle
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the Store package
+        run: npm run dist:store
+
+      - name: Install and start the package
+        shell: pwsh
+        run: ./scripts/check-store-install.ps1

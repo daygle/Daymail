@@ -20,6 +20,7 @@
     "test:regression": "electron test/regression.cjs",
     "start": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win nsis --x64",
+    "dist:store": "npm run build && node scripts/build-store-package.mjs",
     "dist:dir": "npm run build && electron-builder --dir"
   },
   "devDependencies": {
@@ -89,6 +90,18 @@
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "include": "build/installer.nsh"
+    },
+    "appx": {
+      "applicationId": "Daymail",
+      "displayName": "Daymail",
+      "backgroundColor": "transparent",
+      "languages": [
+        "en-US"
+      ],
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0",
+      "customExtensionsPath": "build/appx-extensions.xml",
+      "artifactName": "Daymail-${version}-${arch}.msix"
     },
     "linux": {
       "target": "AppImage",

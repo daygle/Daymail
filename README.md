@@ -254,6 +254,10 @@ Notes:
 - Windows does not let apps set themselves as the default mail app without the user's choice. The Daymail installer and app add Daymail to the Windows mail app list and register the `mailto:` handler.
 - `npm run dist:dir` creates an unpacked app for the current platform.
 
+## Publish on the Microsoft Store
+
+Push a version tag such as `v1.0.0`. The release workflow in GitHub Actions then builds the package for Partner Center. [RELEASE.md](RELEASE.md) has the one-time setup and all steps. [STORE-LISTING.md](STORE-LISTING.md) has the listing text, and [PRIVACY.md](PRIVACY.md) is the privacy policy.
+
 ## Project layout
 
 ```text
@@ -289,7 +293,10 @@ src/                 React app
   ComposeWindow.tsx  Separate Reply and Reply All window
   styles/            Base, sidebar, mail, calendar, overlay, welcome, responsive CSS
 public/              Favicon
-build/               App icons and Windows installer resources
+build/               App icons, Windows installer resources, and Store package assets
+scripts/             Microsoft Store package build and checks
+store/               Logo for the Store listing
+.github/             Windows CI, Store release, and workflow maintenance
 test/                Regression and reliability suites, local test servers, and test fixtures
 ```
 

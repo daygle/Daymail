@@ -5826,7 +5826,17 @@ async function testStartupAndShortcut(call) {
     { supported: false, applied: false },
     'startup registration must do nothing outside Windows',
   );
+  assert.deepEqual(
+    startup.applyStartWithWindows(app, true, { platform: 'win32', storeApp: true }),
+    { supported: false, applied: false },
+    'the Store package starts through its manifest, not through a login item',
+  );
   assert.equal(app.calls.length, callsBefore, 'startup must not call the login item API off Windows');
+  assert.equal(
+    startup.getDesktopShortcutStatus({ app, platform: 'win32', storeApp: true }).supported,
+    false,
+    'the Store package must not offer a Desktop shortcut',
+  );
 
   const links = new Map();
   const writes = [];

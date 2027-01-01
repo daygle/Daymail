@@ -360,21 +360,30 @@ function registerIpcHandlers(options = {}) {
     startup.createDesktopShortcut({ app, shell }),
   );
 
+  handle('settings:open-startup-apps', async () => {
+    if (process.platform !== 'win32') return false;
+    await shell.openExternal('ms-settings:startupapps');
+    return true;
+  });
+
   handle('mailto:set-default', async () => {
     if (process.platform !== 'win32') return { registered: false, settingsOpened: false };
-    await registerWindowsMailClient();
-    let registered = false;
-    try {
-      registered =
-        process.defaultApp && process.argv[1]
-          ? app.setAsDefaultProtocolClient('mailto', process.execPath, [path.resolve(process.argv[1])])
-          : app.setAsDefaultProtocolClient('mailto');
-    } catch (error) {
-      console.warn('Daymail could not set itself as the default mail handler:', error.message);
+    // The manifest of the Store package registers mailto links.
+    let registered = startup.isStoreApp();
+    if (!registered) {
+      await registerWindowsMailClient();
+      try {
+        registered =
+          process.defaultApp && process.argv[1]
+            ? app.setAsDefaultProtocolClient('mailto', process.execPath, [path.resolve(process.argv[1])])
+            : app.setAsDefaultProtocolClient('mailto');
+      } catch (error) {
+        console.warn('Daymail could not set itself as the default mail handler:', error.message);
+      }
     }
     let settingsOpened = false;
     try {
-      await shell.openExternal(windowsDefaultAppsUrl());
+      await shell.openExternal(windowsDefaultAppsUrl({ storeApp: startup.isStoreApp() }));
       settingsOpened = true;
     } catch (error) {
       console.warn('Daymail could not open Windows default app settings:', error.message);

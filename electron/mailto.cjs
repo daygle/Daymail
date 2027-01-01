@@ -169,7 +169,9 @@ async function registerWindowsMailClient({
   return true;
 }
 
-function windowsDefaultAppsUrl() {
+function windowsDefaultAppsUrl({ storeApp = false } = {}) {
+  // The direct link needs the registry entries, which the Store package does not have.
+  if (storeApp) return 'ms-settings:defaultapps';
   const parts = String(os.release() || '').split('.');
   const build = Number(parts[2]);
   if (Number.isFinite(build) && build >= 22000) {
