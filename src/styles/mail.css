@@ -652,13 +652,41 @@
   padding: 0 10px 0 16px;
   border-bottom: 1px solid var(--line-soft);
   background: #fff;
+  container-type: inline-size;
+}
+
+/* Only the icons show when the buttons do not fit with their names. Eight buttons need more room. */
+@container (max-width: 655px) {
+  .reader-action span {
+    display: none;
+  }
+
+  .reader-action {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
+}
+
+@container (max-width: 720px) {
+  .reader-actions:has(> :nth-child(8)) .reader-action span {
+    display: none;
+  }
+
+  .reader-actions:has(> :nth-child(8)) .reader-action {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
 }
 
 .reader-folder-badge {
-  display: inline-flex;
-  align-items: center;
+  min-width: 0;
   height: 24px;
   padding: 0 9px;
+  line-height: 24px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 7px;
   background: #f5f3ee;
   font-size: 10.5px;
@@ -670,6 +698,7 @@
 }
 
 .reader-actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 1px;
