@@ -12,17 +12,17 @@ function Try-It($label,$uri='ms-settings:defaultapps') {
   Get-Process SystemSettings -EA SilentlyContinue | Stop-Process -Force; Start-Sleep 1
   Start-Process $uri; Start-Sleep 9
   $n=@(Names); Shot $label
-  Write-Host "=== $label : listed=$([bool]($n -match 'Daymail')) : $(($n | Select-Object -Last 22) -join ' ; ')"
+  Write-Host "=== $label : listed=$([bool]($n -match 'Daymail')) : $(($n | Select-Object -Last 45) -join ' ; ')"
 }
-$cap='HKCU:\Software\Clients\Mail\Daymail\Capabilities'; $prog='HKCU:\Software\Classes\Daymail.mailto'
-Get-ItemProperty 'HKCU:\Software\RegisteredApplications','HKLM:\Software\RegisteredApplications' | Format-List | Out-String | Write-Host
-reg query HKCU\Software\Clients\Mail\Daymail /s; reg query HKCU\Software\Classes\Daymail.mailto /s
-Try-It 'v0-list'
-Try-It 'v0-direct' 'ms-settings:defaultapps?registeredAppUser=Daymail'
-Remove-ItemProperty $prog AppUserModelID; Try-It 'v1-no-aumid'
-$exe="$env:LOCALAPPDATA\Programs\Daymail\Daymail.exe"
-Set-ItemProperty $cap ApplicationIcon "$exe,0"; Try-It 'v2-plain-icon'
-New-Item "$cap\FileAssociations" -Force | Out-Null; Set-ItemProperty "$cap\FileAssociations" .eml Daymail.mailto; Try-It 'v3-eml'
-reg copy HKCU\Software\Clients\Mail\Daymail HKLM\Software\Clients\Mail\Daymail /s /f; reg copy HKCU\Software\Classes\Daymail.mailto HKLM\Software\Classes\Daymail.mailto /s /f
-reg add HKLM\Software\RegisteredApplications /v Daymail /d 'Software\Clients\Mail\Daymail\Capabilities' /f; Try-It 'v4-hklm'
-Try-It 'v4-direct' 'ms-settings:defaultapps?registeredAppMachine=Daymail'
+$cap='HKCU:\Software\Clients\Mail\Daymail\Capabilities'; $me='ms-settings:defaultapps?registeredAppUser=Daymail'; $classes='HKCU:\Software\Classes'
+foreach($k in 'HKLM\Software\Classes\mailto','HKCU\Software\Classes\mailto','HKLM\Software\Classes\webcal','HKLM\Software\Classes\ChromeHTML','HKLM\Software\Clients\StartMenuInternet\Google Chrome\Capabilities') { Write-Host "--- $k"; cmd /c "reg query `"$k`" /s 2>&1" | Out-String | Write-Host }
+Try-It 'chrome' 'ms-settings:defaultapps?registeredAppMachine=Google%20Chrome'
+Try-It 'a-as-installed' $me
+Set-ItemProperty "$cap\URLAssociations" mailto ChromeHTML; Try-It 'b-chrome-progid' $me
+Set-ItemProperty "$cap\URLAssociations" mailto Daymail.mailto
+Set-ItemProperty "$cap\URLAssociations" webcal Daymail.mailto; Try-It 'c-webcal-too' $me
+Remove-ItemProperty "$cap\URLAssociations" webcal
+Set-ItemProperty "$classes\Daymail.mailto" FriendlyTypeName 'Daymail URL'; New-Item "$classes\Daymail.mailto\Application" -Force | Out-Null; Set-ItemProperty "$classes\Daymail.mailto\Application" ApplicationName 'Daymail'; Try-It 'd-friendly' $me
+New-Item "$classes\mailto" -Force | Out-Null; Set-Item "$classes\mailto" 'URL:MailTo Protocol'; Set-ItemProperty "$classes\mailto" 'URL Protocol' ''; Try-It 'e-mailto-class' $me
+Remove-Item "$classes\Daymail.mailto\Application" -Recurse; Remove-ItemProperty "$classes\Daymail.mailto" FriendlyTypeName; Try-It 'f-mailto-class-only' $me
+Try-It 'f-list'

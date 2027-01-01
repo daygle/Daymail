@@ -1,5 +1,5 @@
 # Install Daymail with the real installer, check what Windows registers for email
-# links, open one, and uninstall. Used by CI after "npm run dist:win". It removes
+# links and startup, open a link, and uninstall. Used by CI after "npm run dist:win". It removes
 # Daymail at the end, so do not run it on a PC where you use Daymail.
 $ErrorActionPreference = 'Stop'
 
@@ -32,6 +32,11 @@ foreach ($folder in @('Desktop', 'Programs')) {
   if (-not (Test-Path $shortcut)) { throw "There is no shortcut at $shortcut." }
 }
 
+# Daymail applies "Start Daymail When I Sign In to Windows" when it starts.
+$data = Join-Path $env:APPDATA 'Daymail'
+New-Item -ItemType Directory $data -Force | Out-Null
+Set-Content (Join-Path $data 'settings.json') '{"startWithWindows":true}'
+
 # The first link starts Daymail. The second one must reach the same copy.
 function Get-MainProcess { @(Get-CimInstance Win32_Process -Filter "Name='Daymail.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' }) }
 Start-Process $exe -ArgumentList '"mailto:first@example.com?subject=One"'
@@ -43,6 +48,10 @@ Start-Sleep -Seconds 5
 $second = Get-MainProcess
 if ($second.Count -ne 1 -or $second[0].ProcessId -ne $first[0].ProcessId) { throw 'A second email link did not reach the running copy.' }
 Write-Host 'Email links open in one copy of Daymail.'
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$startup = (Get-Item $run).GetValue('Daymail')
+if ("$startup" -notlike "*$exe*") { throw "Windows does not start Daymail at sign-in: '$startup'." }
+Write-Host "Starts at sign-in: $startup"
 Get-Process Daymail | Stop-Process -Force
 Start-Sleep -Seconds 2
 
@@ -55,4 +64,5 @@ foreach ($key in @("HKCU:\Software\Classes\$progId", 'HKCU:\Software\Clients\Mai
   if (Test-Path $key) { throw "The uninstaller left $key behind." }
 }
 if ((Get-Item 'HKCU:\Software\RegisteredApplications').GetValue('Daymail')) { throw 'The uninstaller left Daymail in the list of default apps.' }
-Write-Host 'The uninstaller removed the registration.'
+if ((Get-Item $run).GetValue('Daymail')) { throw 'The uninstaller left Daymail in the startup apps.' }
+Write-Host 'The uninstaller removed the registration and the startup entry.'
