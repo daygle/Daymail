@@ -22,6 +22,7 @@ const DEFAULTS = Object.freeze({
   replyInNewWindow: false,
   showFolderCounts: false,
   starredEmails: false,
+  contactCircles: true,
   spellCheck: true,
   spellCheckLanguage: 'system',
   hiddenMailButtons: [],
@@ -36,6 +37,7 @@ const BOOLEAN_KEYS = [
   'replyInNewWindow',
   'showFolderCounts',
   'starredEmails',
+  'contactCircles',
   'spellCheck',
 ];
 const ACCENT_COLORS = ['ember', 'blue', 'teal', 'violet', 'rose'];

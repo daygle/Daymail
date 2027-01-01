@@ -224,6 +224,13 @@ export function ReadingSection({ settings, onChange, disabled }: AppSectionProps
           disabled={disabled}
         />
         <SettingToggle
+          label="Show Contact Circles"
+          note="Show a coloured circle with the initials of the sender in the list and in open emails."
+          checked={settings.contactCircles}
+          onChange={(contactCircles) => onChange({ contactCircles })}
+          disabled={disabled}
+        />
+        <SettingToggle
           label="Enable Starred Emails"
           note="Show star buttons and the Starred folder. Stars you already saved stay on the server."
           checked={settings.starredEmails}

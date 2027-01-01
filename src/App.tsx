@@ -149,6 +149,7 @@ export default function App() {
   const [replyInNewWindow, setReplyInNewWindow] = useState(false);
   const [showFolderCounts, setShowFolderCounts] = useState(false);
   const [starredEmails, setStarredEmails] = useState(false);
+  const [contactCircles, setContactCircles] = useState(true);
   const [hiddenMailButtons, setHiddenMailButtons] = useState<MailViewButtonId[]>([]);
   const [hiddenComposeButtons, setHiddenComposeButtons] = useState<ComposeButtonId[]>([]);
   const [mailFolders, setMailFolders] = useState<FolderMeta[]>([]);
@@ -189,6 +190,7 @@ export default function App() {
           setReplyInNewWindow(Boolean(saved.replyInNewWindow));
           setShowFolderCounts(Boolean(saved.showFolderCounts));
           setStarredEmails(Boolean(saved.starredEmails));
+          setContactCircles(saved.contactCircles !== false);
           setHiddenMailButtons(
             Array.isArray(saved.hiddenMailButtons) ? saved.hiddenMailButtons : [],
           );
@@ -2266,6 +2268,7 @@ export default function App() {
                 onOpenEmail={handleOpenEmail}
                 onStar={toggleStar}
                 starredEnabled={starredEmails}
+                contactCircles={contactCircles}
                 selectionMode={selectionMode}
                 onToggleSelectionMode={toggleSelectionMode}
                 checkedIds={checkedIds}
@@ -2297,6 +2300,7 @@ export default function App() {
                 onToggleRead={toggleRead}
                 onToggleStar={toggleStar}
                 starredEnabled={starredEmails}
+                contactCircles={contactCircles}
                 onMove={(id, target) => moveEmailsToFolder([id], target)}
                 onReply={(email) => void openReply(email, false)}
                 onReplyAll={(email) => void openReply(email, true)}
@@ -2416,6 +2420,7 @@ export default function App() {
           onReplyInNewWindowChange={setReplyInNewWindow}
           onShowFolderCountsChange={setShowFolderCounts}
           onStarredEmailsChange={setStarredEmails}
+          onContactCirclesChange={setContactCircles}
           onMailDownloadRangeChange={() => {
             void syncEverything(true);
           }}

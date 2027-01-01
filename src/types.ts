@@ -329,6 +329,7 @@ export interface AppSettings {
   replyInNewWindow: boolean;
   showFolderCounts: boolean;
   starredEmails: boolean;
+  contactCircles: boolean;
   spellCheck: boolean;
   /** "system", or the code of a dictionary such as "en-AU". */
   spellCheckLanguage: string;

@@ -1774,6 +1774,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
       replyInNewWindow: false,
       showFolderCounts: false,
       starredEmails: false,
+      contactCircles: true,
       spellCheck: true,
       spellCheckLanguage: 'system',
       hiddenMailButtons: [],
@@ -1797,6 +1798,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    contactCircles: false,
     spellCheck: false,
     spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
@@ -1819,6 +1821,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: true,
     showFolderCounts: true,
     starredEmails: true,
+    contactCircles: false,
     spellCheck: false,
     spellCheckLanguage: 'en-AU',
     hiddenMailButtons: ['replyAll', 'archive', 'delete'],
@@ -1851,6 +1854,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     replyInNewWindow: 'yes',
     showFolderCounts: 'yes',
     starredEmails: 'yes',
+    contactCircles: 'yes',
     spellCheck: 'yes',
     spellCheckLanguage: '../en',
     hiddenMailButtons: ['delete', 'made-up', 'delete', 7],
@@ -1879,6 +1883,7 @@ async function testSettingsAndEmptyTrash(call, servers, store) {
     false,
     'a non-boolean starred emails value must fall back to off',
   );
+  assert.equal(invalidSettings.contactCircles, true, 'a non-boolean circle value must fall back');
   assert.equal(invalidSettings.spellCheck, true, 'a non-boolean spell check value must fall back');
   assert.equal(
     invalidSettings.spellCheckLanguage,

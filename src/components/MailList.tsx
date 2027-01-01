@@ -42,6 +42,7 @@ interface MailListProps {
   onOpenEmail: (id: string) => void;
   onStar: (id: string) => void;
   starredEnabled: boolean;
+  contactCircles: boolean;
   selectionMode: boolean;
   onToggleSelectionMode: () => void;
   checkedIds: string[];
@@ -118,6 +119,7 @@ export function MailList({
   onOpenEmail,
   onStar,
   starredEnabled,
+  contactCircles,
   selectionMode,
   onToggleSelectionMode,
   checkedIds,
@@ -458,6 +460,7 @@ export function MailList({
                       checked && 'is-checked',
                       selectionMode && 'is-selecting',
                       !starredEnabled && 'no-star',
+                      !contactCircles && 'no-circles',
                     )}
                     draggable
                     onDragStart={(event) => handleRowDragStart(event, email.id)}
@@ -475,7 +478,9 @@ export function MailList({
                         </span>
                       ) : (
                         <span className="mail-avatar-wrap">
-                          <Avatar name={senderName} email={email.from.email} size="md" />
+                          {contactCircles && (
+                            <Avatar name={senderName} email={email.from.email} size="md" />
+                          )}
                           {!email.read && <i className="unread-dot" aria-hidden="true" />}
                         </span>
                       )}

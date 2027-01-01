@@ -46,6 +46,7 @@ interface ReaderPaneProps {
   onToggleRead: (id: string) => void;
   onToggleStar: (id: string) => void;
   starredEnabled: boolean;
+  contactCircles: boolean;
   onMove: (id: string, target: FolderId) => void;
   onReply: (email: Email) => void;
   onReplyAll: (email: Email) => void;
@@ -73,6 +74,7 @@ export function ReaderPane({
   onToggleRead,
   onToggleStar,
   starredEnabled,
+  contactCircles,
   onMove,
   onReply,
   onReplyAll,
@@ -301,7 +303,7 @@ export function ReaderPane({
           <h1 className="reader-subject">{email.subject || '(no subject)'}</h1>
 
           <div className="reader-sender">
-            <Avatar name={senderName} email={email.from.email} size="lg" />
+            {contactCircles && <Avatar name={senderName} email={email.from.email} size="lg" />}
             <div className="reader-sender-main">
               <div className="reader-sender-name">
                 <strong>{senderName}</strong>

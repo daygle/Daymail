@@ -57,6 +57,7 @@ interface SettingsModalProps {
   onReplyInNewWindowChange: (enabled: boolean) => void;
   onShowFolderCountsChange: (enabled: boolean) => void;
   onStarredEmailsChange: (enabled: boolean) => void;
+  onContactCirclesChange: (enabled: boolean) => void;
   onMailDownloadRangeChange: () => void;
   onHiddenMailButtonsChange: (hidden: MailViewButtonId[]) => void;
   onHiddenComposeButtonsChange: (hidden: ComposeButtonId[]) => void;
@@ -274,6 +275,7 @@ export function SettingsModal({
   onReplyInNewWindowChange,
   onShowFolderCountsChange,
   onStarredEmailsChange,
+  onContactCirclesChange,
   onMailDownloadRangeChange,
   onHiddenMailButtonsChange,
   onHiddenComposeButtonsChange,
@@ -960,6 +962,7 @@ export function SettingsModal({
       onReplyInNewWindowChange(settings.replyInNewWindow);
       onShowFolderCountsChange(settings.showFolderCounts);
       onStarredEmailsChange(settings.starredEmails);
+      onContactCirclesChange(settings.contactCircles);
       onHiddenMailButtonsChange([...settings.hiddenMailButtons]);
       onHiddenComposeButtonsChange([...settings.hiddenComposeButtons]);
       onDateFormatChange(settings.dateFormat);
