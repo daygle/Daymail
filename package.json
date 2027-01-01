@@ -1,0 +1,105 @@
+{
+  "name": "daymail",
+  "productName": "Daymail",
+  "version": "1.0.0",
+  "description": "A modern desktop mail and calendar app with IMAP, SMTP, CalDAV, and CardDAV sync.",
+  "author": "daygle",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "dev:desktop": "concurrently -k \"vite --host 127.0.0.1 --port 5173\" \"wait-on tcp:127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "test": "npm run build && npm run test:oauth-refresh && npm run test:regression",
+    "test:oauth-refresh": "electron test/oauth-refresh-concurrent.cjs",
+    "test:regression": "electron test/regression.cjs",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win nsis --x64",
+    "dist:dir": "npm run build && electron-builder --dir"
+  },
+  "devDependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "date-fns": "^4.4.0",
+    "dompurify": "^3.5.3",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "hoodiecrow-imap": "^3.3.1",
+    "lucide-react": "^1.98.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "smtp-server": "^3.23.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "studio.daymail.app",
+    "productName": "Daymail",
+    "copyright": "Copyright © 2026 daygle",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "build/tray-newmail.png",
+      "build/overlay-*.png",
+      "package.json"
+    ],
+    "asar": true,
+    "protocols": [
+      {
+        "name": "Daymail Mail",
+        "schemes": [
+          "mailto"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "Daymail-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Daymail",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "include": "build/installer.nsh"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "build/icon.png",
+      "category": "Network;Office"
+    }
+  },
+  "dependencies": {
+    "ical.js": "^2.2.1",
+    "imapflow": "^2.16.0",
+    "mailparser": "^3.15.17",
+    "nodemailer": "^11.4.1",
+    "tsdav": "^2.5.3"
+  }
+}
