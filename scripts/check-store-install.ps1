@@ -30,7 +30,6 @@ $running = @(Get-Process Daymail -ErrorAction SilentlyContinue)
 if ($running.Count -lt 2) { throw 'Daymail did not stay open after it started from the package.' }
 Write-Host "Daymail runs with $($running.Count) processes."
 
-powershell -ExecutionPolicy Bypass -File test/diag.ps1 "ms-settings:defaultapps?registeredAUMID=$($package.PackageFamilyName)!Daymail" # TEMPORARY
-Get-Process Daymail -ErrorAction SilentlyContinue | Stop-Process -Force
+$running | Stop-Process -Force
 Start-Sleep -Seconds 2
 Remove-AppxPackage $package.PackageFullName
