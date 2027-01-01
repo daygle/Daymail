@@ -1,0 +1,25 @@
+# Dependencies and build output
+node_modules/
+dist/
+release/
+*.tsbuildinfo
+
+# Local logs and environment
+*.log
+npm-debug.log*
+.env
+.env.*
+!.env.example
+
+# Test screenshots and scratch files
+shots/
+preview-*.png
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local verification output
+out/

@@ -1,0 +1,577 @@
+/* ---------- Medium desktops ---------- */
+@media (max-width: 1320px) {
+  .reader-inner {
+    padding: 24px 26px 32px 28px;
+  }
+}
+
+@media (max-width: 1300px) {
+  .reader-action span {
+    display: none;
+  }
+
+  .reader-action {
+    justify-content: center;
+    width: 34px;
+    padding: 0;
+  }
+
+  .reader-toolbar {
+    padding: 0 12px 0 18px;
+  }
+}
+
+@media (max-width: 1200px) {
+  :root {
+    --sidebar-w: 218px;
+  }
+
+  .profile-chip-text,
+  .profile-chevron {
+    display: none;
+  }
+
+  .profile-chip {
+    padding: 4px;
+  }
+
+  .reader-footer-note {
+    display: none;
+  }
+
+  .list-header {
+    padding: 18px 16px 12px 18px;
+  }
+
+  .mail-row {
+    padding-left: 18px;
+  }
+}
+
+@media (max-width: 1120px) {
+  :root {
+    --sidebar-w: 208px;
+  }
+
+  .sidebar-account .local-pill {
+    display: none;
+  }
+
+  .mail-view {
+    grid-template-columns: clamp(300px, 31vw, 372px) minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .workspace {
+    padding: 0 14px 14px 12px;
+  }
+
+  .topbar {
+    padding: 0 14px 0 12px;
+  }
+
+  .cal-title {
+    font-size: 28px;
+  }
+
+  .view-switch-btn {
+    padding: 0 8px;
+  }
+
+  .agenda-scroll {
+    padding: 10px 18px 22px 14px;
+  }
+
+  .agenda-group {
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .reader-subject {
+    font-size: 24px;
+  }
+
+  .compose-panel {
+    right: 16px;
+    bottom: 16px;
+  }
+}
+
+/* ---------- Compact desktop / narrow preview ---------- */
+@media (max-width: 1000px) {
+  :root {
+    --sidebar-w: 74px;
+  }
+
+  .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .brand-word {
+    display: none;
+  }
+
+  .sidebar-top {
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px 8px;
+  }
+
+  .side-nav {
+    width: 100%;
+  }
+
+  .side-nav-item {
+    justify-content: center;
+    width: 100%;
+    height: 42px;
+    padding: 0;
+  }
+
+  .side-nav-item span:not(.nav-badge) {
+    display: none;
+  }
+
+  .side-nav-item.is-active::before {
+    left: -10px;
+  }
+
+  .nav-badge {
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 9px;
+    box-shadow: 0 0 0 2px #161b2a;
+  }
+
+  .compose-button {
+    justify-content: center;
+    width: 46px;
+    padding: 0;
+  }
+
+  .compose-button span,
+  .compose-button kbd {
+    display: none;
+  }
+
+  .sidebar-scroll {
+    padding: 8px 10px;
+  }
+
+  .side-label,
+  .side-label-row,
+  .add-cal-form,
+  .mini-calendar {
+    display: none;
+  }
+
+  .side-section {
+    margin-top: 4px;
+  }
+
+  .folder-list {
+    width: 100%;
+  }
+
+  .folder-item {
+    justify-content: center;
+    width: 100%;
+    padding: 0;
+  }
+
+  .folder-item .folder-name {
+    display: none;
+  }
+
+  .folder-count {
+    position: absolute;
+    top: 2px;
+    right: 4px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    font-size: 9px;
+    box-shadow: 0 0 0 2px #141927;
+  }
+
+  .folder-count:not(.is-accent) {
+    display: none;
+  }
+
+  .calendar-list {
+    align-items: center;
+    gap: 5px;
+  }
+
+  .calendar-row {
+    justify-content: center;
+    width: 42px;
+    height: 36px;
+    padding: 0;
+  }
+
+  .calendar-name,
+  .calendar-count {
+    display: none;
+  }
+
+  .calendar-check {
+    width: 18px;
+    height: 18px;
+  }
+
+  .sidebar-account {
+    justify-content: center;
+    margin: 0 10px;
+    padding: 12px 0 14px;
+  }
+
+  .sidebar-account-text,
+  .local-pill {
+    display: none;
+  }
+
+  .workspace {
+    padding: 0 12px 12px 10px;
+  }
+
+  .topbar {
+    padding: 0 12px 0 10px;
+    gap: 10px;
+  }
+
+  .topbar-search {
+    flex: 1 1 auto;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .search-kbd {
+    display: none;
+  }
+
+  .topbar-search input {
+    padding-right: 38px;
+  }
+
+  .list-title {
+    font-size: 29px;
+  }
+
+  .mail-view {
+    grid-template-columns: clamp(284px, 38vw, 344px) minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .reader-inner {
+    padding: 20px 20px 28px 22px;
+  }
+
+  .reader-subject {
+    font-size: 22px;
+    margin-bottom: 16px;
+  }
+
+  .reader-sender {
+    flex-wrap: wrap;
+  }
+
+  .reader-date {
+    width: 100%;
+    padding-left: 58px;
+    margin-top: -10px;
+  }
+
+  .email-body {
+    font-size: 14px;
+  }
+
+  .calendar-toolbar {
+    padding: 2px 2px 0;
+  }
+
+  .calendar-view {
+    gap: 10px;
+  }
+
+  .cal-title {
+    font-size: 26px;
+  }
+
+  .month-weekday {
+    padding: 0 6px;
+    font-size: 9px;
+  }
+
+  .month-cell {
+    padding: 5px 3px 3px;
+  }
+
+  .day-event {
+    padding: 0 3px;
+    gap: 3px;
+  }
+
+  .day-event-time {
+    font-size: 9px;
+  }
+
+  .day-event-title {
+    font-size: 10px;
+  }
+
+  .week-head-row,
+  .week-allday {
+    grid-template-columns: 48px repeat(7, minmax(0, 1fr));
+  }
+
+  .week-time-grid .week-hours {
+    width: 48px;
+  }
+
+  .week-hour-label {
+    right: 6px;
+    font-size: 9px;
+  }
+
+  .week-gutter-label {
+    padding-right: 6px;
+    font-size: 9px;
+  }
+
+  .compose-panel {
+    right: 12px;
+    bottom: 12px;
+  }
+}
+
+/* ---------- Short windows ---------- */
+@media (max-height: 760px) {
+  :root {
+    --topbar-h: 62px;
+  }
+
+  .list-header {
+    padding-top: 14px;
+    padding-bottom: 10px;
+  }
+
+  .list-title {
+    font-size: 28px;
+  }
+
+  .list-heading {
+    margin-bottom: 10px;
+  }
+
+  .mail-row {
+    padding-top: 11px;
+    padding-bottom: 10px;
+  }
+
+  .reader-toolbar {
+    height: 50px;
+  }
+
+  .reader-inner {
+    padding-top: 20px;
+  }
+
+  .reader-subject {
+    margin-bottom: 15px;
+  }
+
+  .reader-sender {
+    padding-bottom: 15px;
+  }
+
+  .email-body {
+    padding-top: 17px;
+  }
+
+  .reader-footer {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .calendar-toolbar {
+    padding-top: 0;
+  }
+
+  .cal-title {
+    font-size: 28px;
+  }
+
+  .agenda-group {
+    padding: 12px 0 14px;
+  }
+
+  .compose-panel {
+    height: min(600px, calc(100vh - 80px));
+    max-height: calc(100vh - 80px);
+  }
+
+  .compose-panel.is-expanded {
+    height: calc(100vh - 28px);
+    max-height: calc(100vh - 28px);
+    bottom: 14px;
+    right: 14px;
+  }
+
+  .compose-editor-wrap {
+    min-height: 96px;
+    padding-top: 10px;
+  }
+
+  .sidebar-scroll {
+    padding-top: 4px;
+  }
+
+  .mini-day {
+    height: 31px;
+  }
+}
+
+@media (max-height: 700px) {
+  .sidebar-account {
+    padding-top: 9px;
+    padding-bottom: 10px;
+  }
+
+  .mini-calendar {
+    padding-bottom: 10px;
+  }
+
+  .side-section {
+    margin-top: 4px;
+  }
+}
+
+/* ---------- Very narrow previews ---------- */
+@media (max-width: 840px) {
+  .mail-view {
+    grid-template-columns: 270px minmax(0, 1fr);
+  }
+
+  .profile-chip {
+    display: none;
+  }
+
+  .view-switch-btn span {
+    display: none;
+  }
+
+  .view-switch-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .agenda-date {
+    display: none;
+  }
+
+  .agenda-group {
+    grid-template-columns: 1fr;
+  }
+
+  .reader-actions {
+    gap: 0;
+  }
+
+  .attachments-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .list-tabs-row .icon-button.small {
+    display: none;
+  }
+
+  .filter-tab {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 720px) {
+  .topbar-icon {
+    display: none;
+  }
+
+  .mail-view {
+    grid-template-columns: 240px minmax(0, 1fr);
+  }
+
+  .reader-inner {
+    padding: 16px 15px 24px;
+  }
+
+  .reader-toolbar {
+    padding: 0 8px 0 12px;
+  }
+
+  .reader-folder-badge {
+    min-width: 0;
+    padding: 0 7px;
+    overflow: hidden;
+    font-size: 9.5px;
+    text-overflow: ellipsis;
+  }
+
+  .reader-actions {
+    flex-shrink: 0;
+  }
+
+  .reader-subject {
+    font-size: 19px;
+  }
+
+  .reader-date {
+    padding-left: 0;
+    margin-top: 0;
+  }
+
+  .reply-secondary {
+    padding: 0 10px;
+  }
+
+  .compose-panel {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    width: auto;
+  }
+
+  .compose-panel.is-expanded {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    width: auto;
+  }
+
+  .toast-message {
+    max-width: 240px;
+  }
+}
+
+@media (max-width: 660px) {
+  .reader-toolbar {
+    gap: 2px;
+    padding: 0 4px 0 6px;
+  }
+
+  .reader-folder-badge {
+    padding: 0 5px;
+  }
+
+  .reader-action {
+    width: 28px;
+  }
+}
