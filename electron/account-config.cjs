@@ -19,12 +19,35 @@ function cleanSignature(value) {
   return value.replace(/\r\n?/g, '\n').trim().slice(0, MAX_SIGNATURE_LENGTH);
 }
 
+const ACTIVE_HTML = [
+  /<(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+  /<\/?(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*>?/gi,
+  /\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+];
+
+/** Remove a pattern. Removing one part can join the text around it to a new match. */
+function removeAll(text, pattern) {
+  let previous;
+  let next = text;
+  do {
+    previous = next;
+    next = next.replace(pattern, '');
+  } while (next !== previous);
+  return next;
+}
+
+/**
+ * Take active parts out of HTML that the user wrote. The window already cleaned
+ * it with DOMPurify, and cleans it again before it shows it.
+ */
 function cleanLimitedHtml(value, maxLength) {
-  return String(value || '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|style|iframe|object|embed|form|link|meta|base)\b[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+  let html = String(value || '').replace(/\r\n?/g, '\n');
+  let previous;
+  do {
+    previous = html;
+    for (const pattern of ACTIVE_HTML) html = removeAll(html, pattern);
+  } while (html !== previous);
+  return html
     .replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1=$2#$2')
     .trim()
     .slice(0, maxLength);

@@ -411,6 +411,10 @@ const checks = {
       await win.webContents.executeJavaScript(
         `${fs.readFileSync(path.join(outDir, 'helpers.js'), 'utf8')}; window.helpers = helpers; true`,
       );
+      const literal = (value) =>
+        JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (char) =>
+          `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`,
+        );
       const run = (source) => win.webContents.executeJavaScript(`(async () => { ${source} })()`);
 
       const svg = (body) => `<svg width="50" height="50">${body}</svg>`;
@@ -435,7 +439,7 @@ const checks = {
       for (const [name, html] of Object.entries(samples)) {
         requested.length = 0;
         const blocked = await run(`
-          const result = helpers.prepareEmailHtml(${JSON.stringify(html)}, { allowRemoteImages: false });
+          const result = helpers.prepareEmailHtml(${literal(html)}, { allowRemoteImages: false });
           document.body.innerHTML = result.html;
           await new Promise((resolve) => setTimeout(resolve, 120));
           return result.hasRemoteContent;`);
@@ -456,7 +460,7 @@ const checks = {
         { name: 'Sam Rivera', email: 'sam@example.org' },
       ];
       const parsed = await run(
-        `return helpers.parseAddressList(${JSON.stringify(contacts)}.map(helpers.formatContact).join(', '));`,
+        `return helpers.parseAddressList(${literal(contacts)}.map(helpers.formatContact).join(', '));`,
       );
       assert.deepEqual(parsed, { contacts, invalid: [] }, 'names with commas must survive editing');
 

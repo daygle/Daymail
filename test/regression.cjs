@@ -3956,6 +3956,17 @@ async function testAccountSignatures(call) {
       'HTML signatures must be limited to 10000 characters',
     );
 
+    const nested = await call('account:signature', {
+      accountId: account.id,
+      signature: 'Hi',
+      signatureHtml: '<b>Hi</b><scr<script></script>ipt>alert(1)</script>',
+      signatureFormat: 'html',
+    });
+    assert.ok(
+      !/<script/i.test(nested.signatureHtml),
+      'a tag that appears after the cleaning must be removed too',
+    );
+
     const clearedAll = await call('account:signature', {
       accountId: account.id,
       signature: '   ',
@@ -4967,7 +4978,7 @@ async function testOAuthAddressBook(call, servers, store) {
     .get('scope')
     .split(' ');
   assert.ok(
-    googleScopes.includes('https://www.googleapis.com/auth/carddav'),
+    googleScopes.some((scope) => scope === 'https://www.googleapis.com/auth/carddav'),
     'Google sign-in must ask for the CardDAV contacts scope',
   );
   assert.equal(

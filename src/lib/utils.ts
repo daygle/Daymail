@@ -17,12 +17,7 @@ export function clamp(value: number, min: number, max: number): number {
 }
 
 export function uid(prefix = 'id'): string {
-  const c = globalThis.crypto;
-  const random =
-    c && typeof c.randomUUID === 'function'
-      ? c.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `${prefix}-${random}`;
+  return `${prefix}-${crypto.randomUUID()}`;
 }
 
 export function hexToRgba(hex: string, alpha: number): string {

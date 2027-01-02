@@ -113,8 +113,8 @@ async function main() {
   /** Draw an SVG in the center of a transparent image. */
   const draw = async (svg, size, width = size, height = size) => {
     const source = svg.replace(
-      '>',
-      `><style>@font-face{font-family:Manrope;src:url(${font});font-weight:200 800}</style>`,
+      /^<svg[^>]*>/,
+      `$&<style>@font-face{font-family:Manrope;src:url(${font});font-weight:200 800}</style>`,
     );
     const result = await win.webContents.executeJavaScript(`(async () => {
       const image = new Image();
