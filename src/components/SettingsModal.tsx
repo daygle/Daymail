@@ -36,7 +36,7 @@ import type {
   SyncFolderChoice,
   TimeFormat,
 } from '../types';
-import { cx, htmlToText, sanitizeSignatureHtml, signatureToHtml, textToHtml } from '../lib/utils';
+import { cx, htmlToText, sanitizeSignatureHtml, signatureToHtml, textToHtml, uid } from '../lib/utils';
 import { AboutSection } from './settings/AboutSection';
 import {
   AppearanceSection,
@@ -219,13 +219,6 @@ interface RuleEditState extends RuleFormState {
 
 const EMPTY_RULE_FORM: RuleFormState = { field: 'from', contains: '', target: '' };
 
-function newRuleId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `rule-${crypto.randomUUID()}`;
-  }
-  return `rule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
 function normalizeRules(value?: EmailRule[]): EmailRule[] {
   if (!Array.isArray(value)) return [];
   const out: EmailRule[] = [];
@@ -236,8 +229,8 @@ function normalizeRules(value?: EmailRule[]): EmailRule[] {
     const contains = typeof item.contains === 'string' ? item.contains.trim().slice(0, 200) : '';
     const target = typeof item.target === 'string' ? item.target.trim() : '';
     if (!field || !contains || !target || target === 'starred' || target === 'inbox') continue;
-    let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : newRuleId();
-    while (seen.has(id)) id = newRuleId();
+    let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : uid('rule');
+    while (seen.has(id)) id = uid('rule');
     seen.add(id);
     out.push({ id, field, contains, target });
   }
@@ -509,7 +502,7 @@ export function SettingsModal({
       return;
     }
     const rule: EmailRule = {
-      id: newRuleId(),
+      id: uid('rule'),
       field: form.field,
       contains: contains.slice(0, 200),
       target: form.target,
